@@ -80,7 +80,7 @@ export default function ProgrammesPage() {
       <PageHeader
         title="Programmes"
         description="Courses, webinars, workshops, bootcamps and internships shown on the website."
-        actions={<Link href="/programmes/new" className="rounded-lg bg-[#ff5e00] px-4 py-2 text-sm font-medium text-white hover:bg-[#e65400]">+ New programme</Link>}
+        actions={<Link href="/programmes/new" className="rounded-full bg-[#ff5e00] px-4 py-2 text-sm font-medium text-white hover:bg-[#e65400]">+ New programme</Link>}
       />
       {error && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
 
@@ -112,7 +112,7 @@ export default function ProgrammesPage() {
             const manuallyClosed = !!p.data.registration?.closed;
             const liveUrl = `${SITE_URL}/programmes/${p.data.category}${p.data.page.enabled ? `/${p.slug}` : ""}`;
             return (
-              <article key={p.id} className="flex flex-col gap-4 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
+              <article key={p.id} className="flex flex-col gap-4 rounded-3xl bg-white p-4 shadow-sm sm:flex-row sm:items-center">
                 <div className="h-20 w-full shrink-0 overflow-hidden rounded-lg bg-neutral-100 sm:w-28">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {p.data.image.url && <img src={previewUrl(p.data.image.url)} alt="" className="h-full w-full object-cover" />}
@@ -135,7 +135,7 @@ export default function ProgrammesPage() {
                   <p className="truncate text-xs text-neutral-500">/{p.slug} · order {p.sortOrder} · updated {new Date(p.updatedAt).toLocaleString()}</p>
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  <Link href={`/programmes/${p.id}`} className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-sm hover:bg-neutral-50">Edit</Link>
+                  <Link href={`/programmes/${p.id}`} className="rounded-full border border-neutral-200 px-2.5 py-1.5 text-sm hover:bg-neutral-50">Edit</Link>
                   {p.status === "published" ? (
                     <>
                       <a href={liveUrl} target="_blank" rel="noreferrer" className="rounded-lg px-2.5 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100">View ↗</a>

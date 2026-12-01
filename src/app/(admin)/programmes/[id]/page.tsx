@@ -130,7 +130,7 @@ export default function ProgrammeEditor() {
         actions={
           <>
             {draft.status === "published" && !isNew && (
-              <a href={liveUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm hover:bg-neutral-50">View on site ↗</a>
+              <a href={liveUrl} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-200 bg-white px-4 py-2 text-sm hover:bg-neutral-50">View on site ↗</a>
             )}
             <Button variant="secondary" disabled={busy || (!dirty && !isNew)} onClick={() => save()}>
               {draft.status === "published" ? "Save" : "Save draft"}

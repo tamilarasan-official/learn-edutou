@@ -16,10 +16,10 @@ export function Button({
       type="button"
       {...props}
       className={cx(
-        "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
-        size === "sm" ? "px-2.5 py-1.5 text-sm" : "px-4 py-2 text-sm",
-        variant === "primary" && "bg-[#ff5e00] text-white hover:bg-[#e65400]",
-        variant === "secondary" && "border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50",
+        "inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
+        size === "sm" ? "px-3 py-1.5 text-sm" : "px-5 py-2.5 text-sm",
+        variant === "primary" && "bg-gradient-to-b from-[#ff8a3d] to-[#ff5e00] text-white shadow-sm shadow-orange-500/20 hover:from-[#ff7a26] hover:to-[#e65400]",
+        variant === "secondary" && "bg-[#f1f1f4] text-neutral-800 hover:bg-[#e8e8ee]",
         variant === "ghost" && "text-neutral-600 hover:bg-neutral-100",
         variant === "danger" && "text-red-600 hover:bg-red-50",
         className,
@@ -29,7 +29,7 @@ export function Button({
 }
 
 export const inputClass =
-  "w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-[#ff5e00] focus:ring-2 focus:ring-[#ff5e00]/20";
+  "w-full rounded-xl border border-neutral-200 bg-[#f7f7f9] px-3.5 py-2.5 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-[#ff5e00] focus:bg-white focus:ring-2 focus:ring-[#ff5e00]/20";
 
 export function Field({ label, hint, children, className }: { label?: string; hint?: string; children: ReactNode; className?: string }) {
   return (
@@ -116,7 +116,7 @@ export function Select<T extends string>({
 
 export function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <div className="flex items-start justify-between gap-4 rounded-lg border border-neutral-200 bg-white p-3">
+    <div className="flex items-start justify-between gap-4 rounded-2xl bg-[#f7f7f9] p-3.5">
       <div>
         <p className="text-sm font-medium text-neutral-800">{label}</p>
         {hint && <p className="text-xs text-neutral-500">{hint}</p>}
@@ -137,11 +137,11 @@ export function Toggle({ label, hint, checked, onChange }: { label: string; hint
 
 export function Card({ title, description, actions, children, className }: { title?: string; description?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cx("rounded-xl border border-neutral-200 bg-white p-5 shadow-sm", className)}>
+    <section className={cx("rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-6", className)}>
       {(title || actions) && (
         <header className="mb-4 flex items-start justify-between gap-3">
           <div>
-            {title && <h2 className="text-base font-semibold text-neutral-900">{title}</h2>}
+            {title && <h2 className="text-lg font-semibold tracking-tight text-neutral-900">{title}</h2>}
             {description && <p className="mt-0.5 text-sm text-neutral-500">{description}</p>}
           </div>
           {actions}
@@ -295,7 +295,7 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "error" | 
     <div
       role={tone === "error" ? "alert" : "status"}
       className={cx(
-        "rounded-lg px-3 py-2 text-sm",
+        "rounded-2xl px-4 py-2.5 text-sm",
         tone === "info" && "bg-blue-50 text-blue-800",
         tone === "error" && "bg-red-50 text-red-700",
         tone === "success" && "bg-green-50 text-green-800",
@@ -312,5 +312,49 @@ export function Spinner({ label = "Loading…" }: { label?: string }) {
       <span className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-300 border-t-[#ff5e00]" />
       {label}
     </div>
+  );
+}
+
+/** Pill segmented control, e.g. Today / Week / Month. */
+export function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  className,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: string }[];
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className={cx("flex max-w-full overflow-x-auto rounded-full bg-[#f1f1f4] p-1", className)}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="tab"
+          aria-selected={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={cx(
+            "shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm transition",
+            value === o.value ? "bg-white font-medium text-neutral-900 shadow-sm" : "text-neutral-500 hover:text-neutral-800",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Round icon button used in card corners. */
+export function IconLink({ href, label, children }: { href: string; label: string; children: ReactNode }) {
+  return (
+    <a href={href} aria-label={label} title={label} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#f1f1f4] text-neutral-500 transition hover:bg-[#e8e8ee] hover:text-neutral-900">
+      {children}
+    </a>
   );
 }

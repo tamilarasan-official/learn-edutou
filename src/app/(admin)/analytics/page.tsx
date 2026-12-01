@@ -169,13 +169,13 @@ export default function AnalyticsPage() {
         actions={
           status.links && (
             <>
-              <a href={status.links.dashboard} target="_blank" rel="noreferrer" className="rounded-lg bg-[#ff5e00] px-4 py-2 text-sm font-medium text-white hover:bg-[#e65400]">
+              <a href={status.links.dashboard} target="_blank" rel="noreferrer" className="rounded-full bg-[#ff5e00] px-4 py-2 text-sm font-medium text-white hover:bg-[#e65400]">
                 Open Clarity ↗
               </a>
-              <a href={status.links.recordings} target="_blank" rel="noreferrer" className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm hover:bg-neutral-50">
+              <a href={status.links.recordings} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-200 bg-white px-4 py-2 text-sm hover:bg-neutral-50">
                 Recordings ↗
               </a>
-              <a href={status.links.heatmaps} target="_blank" rel="noreferrer" className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm hover:bg-neutral-50">
+              <a href={status.links.heatmaps} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-200 bg-white px-4 py-2 text-sm hover:bg-neutral-50">
                 Heatmaps ↗
               </a>
             </>
@@ -216,7 +216,7 @@ export default function AnalyticsPage() {
                   { label: "Pages per session", value: t?.PagesPerSessionPercentage ?? t?.pagesPerSessionPercentage },
                   { label: "Bot sessions (excluded)", value: t?.totalBotSessionCount },
                 ].map((s) => (
-                  <div key={s.label} className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm">
+                  <div key={s.label} className="rounded-3xl bg-white p-5 shadow-sm">
                     <p className="text-3xl font-bold">{s.value == null ? "—" : fmt(s.value)}</p>
                     <p className="mt-1 text-sm text-neutral-500">{s.label}</p>
                   </div>

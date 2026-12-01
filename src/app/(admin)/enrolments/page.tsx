@@ -43,6 +43,21 @@ export default function EnrolmentsPage() {
   const [error, setError] = useState("");
   const [allProgrammes, setAllProgrammes] = useState<{ key: string; title: string }[]>([]);
 
+  // A search from the top bar arrives as ?q= (read after navigation has updated the URL),
+  // or as an "admin-search" event when already on this page.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const v = new URLSearchParams(window.location.search).get("q");
+      if (v) setQ(v);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+  useEffect(() => {
+    const onSearch = (e: Event) => setQ((e as CustomEvent<string>).detail);
+    window.addEventListener("admin-search", onSearch);
+    return () => window.removeEventListener("admin-search", onSearch);
+  }, []);
+
   const load = useCallback(async () => {
     const params = new URLSearchParams({ limit: "2000" });
     if (status) params.set("status", status);
@@ -109,7 +124,7 @@ export default function EnrolmentsPage() {
   return (
     <>
       <PageHeader
-        title="Enrolments"
+        title="Registrations"
         description="Everyone who enrolled from edutou.in/enroll. Unread ones are highlighted until you open them."
         actions={
           <>
@@ -137,7 +152,7 @@ export default function EnrolmentsPage() {
       ) : rows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-neutral-300 bg-white p-10 text-center text-sm text-neutral-500">No enrolments match.</div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-3xl bg-white shadow-sm">
           <p className="border-b border-neutral-100 px-4 py-2 text-xs text-neutral-500">{rows.length} enrolment{rows.length === 1 ? "" : "s"}</p>
           <ul className="divide-y divide-neutral-100">
             {rows.map((r) => {

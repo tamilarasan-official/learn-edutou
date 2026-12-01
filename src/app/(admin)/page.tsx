@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText, SITE_URL } from "@/lib/api";
-import { PageHeader, useAdmin } from "@/components/AdminShell";
-import { Badge, Card, cx, Notice, Spinner } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { api, errorText, previewUrl } from "@/lib/api";
+import { useAdmin } from "@/components/AdminShell";
+import { Badge, cx, IconLink, Notice, Segmented, Spinner } from "@/components/ui";
 
 /* ------------------------------------------------------------------ types */
 
@@ -14,11 +14,8 @@ type Pay = "paid" | "inCheckout" | "unpaid" | "failed" | "refunded" | "free";
 interface Counts { total: number; paid: number; inCheckout: number; unpaid: number; failed: number; refunded: number; free: number; revenue: number }
 interface Point { bucket: string; total: number; paid: number; unpaid: number; free: number; revenue: number }
 interface Ranked { label: string; count: number }
-interface ProgrammeRow extends Counts {
-  key: string;
-  title: string;
-  programme: { id: string; status: string; title: string; open: boolean; reason: string | null; filled: number; seats: number | null } | null;
-}
+interface ProgrammeMeta { id: string; status: string; title: string; type: string; image: string; startDate: string; open: boolean; reason: string | null; filled: number; seats: number | null }
+interface ProgrammeRow extends Counts { key: string; title: string; programme: ProgrammeMeta | null }
 interface Delivery { sent: number; pending: number; failed: number }
 interface Recent { id: string; name: string; programme_title: string; city: string; status: string; amount: string | null; currency: string | null; created_at: string; pay: Pay }
 interface Dashboard {
@@ -34,78 +31,111 @@ interface Dashboard {
   series: Point[];
   programmes: ProgrammeRow[];
   sources: Ranked[];
-  mediums: Ranked[];
   campaigns: Ranked[];
   cities: Ranked[];
   professions: Ranked[];
   hourly: number[];
   delivery: { confirmation: Delivery; team: Delivery; whatsapp: Delivery & { skipped: number } };
   recent: Recent[];
+  calendar: { month: string; days: { day: number; total: number; paid: number; revenue: number }[]; events: { date: string; slug: string; title: string; type: string }[] };
   programmeOptions: { slug: string; title: string; status: string }[];
 }
 
 /* -------------------------------------------------------------- constants */
 
-const RANGES: { id: Range; label: string; prev: string }[] = [
-  { id: "today", label: "Today", prev: "yesterday at this time" },
-  { id: "24h", label: "24 hours", prev: "the 24 hours before" },
-  { id: "7d", label: "7 days", prev: "the 7 days before" },
-  { id: "30d", label: "30 days", prev: "the 30 days before" },
-  { id: "90d", label: "90 days", prev: "the 90 days before" },
-  { id: "all", label: "All time", prev: "" },
-];
+const VIOLET = "#8b7cf6";
+const ORANGE = "#ff5e00";
+const SURFACE = "min-w-0 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-6";
 
-const PAY: Record<Pay, { label: string; color: string; tone: "green" | "amber" | "red" | "blue" | "neutral"; hint: string }> = {
-  paid: { label: "Paid", color: "#16a34a", tone: "green", hint: "Payment received" },
-  inCheckout: { label: "In checkout", color: "#f59e0b", tone: "amber", hint: "Opened Razorpay in the last 30 min" },
-  unpaid: { label: "Not paid", color: "#f97316", tone: "amber", hint: "Started but did not pay" },
-  failed: { label: "Failed", color: "#dc2626", tone: "red", hint: "Razorpay reported a failure" },
-  refunded: { label: "Refunded", color: "#a3a3a3", tone: "neutral", hint: "Money returned" },
-  free: { label: "Free", color: "#3b82f6", tone: "blue", hint: "No payment needed" },
+const REVENUE_RANGES: { value: Range; label: string; long: string; prev: string }[] = [
+  { value: "today", label: "Today", long: "Today", prev: "yesterday" },
+  { value: "7d", label: "Week", long: "Last 7 days", prev: "previous 7 days" },
+  { value: "30d", label: "Month", long: "Last 30 days", prev: "previous 30 days" },
+  { value: "all", label: "All", long: "All time", prev: "" },
+];
+const REG_RANGES = REVENUE_RANGES.slice(0, 3);
+
+const PAY: Record<Pay, { label: string; tone: "green" | "amber" | "red" | "blue" | "neutral" }> = {
+  paid: { label: "Paid", tone: "green" },
+  inCheckout: { label: "In checkout", tone: "amber" },
+  unpaid: { label: "Not paid", tone: "amber" },
+  failed: { label: "Failed", tone: "red" },
+  refunded: { label: "Refunded", tone: "neutral" },
+  free: { label: "Free", tone: "blue" },
 };
-const PAY_ORDER: Pay[] = ["paid", "inCheckout", "unpaid", "failed", "refunded", "free"];
 
-const LEAD: { key: keyof Dashboard["statuses"]; label: string; color: string }[] = [
-  { key: "new", label: "New", color: "#ff5e00" },
-  { key: "contacted", label: "Contacted", color: "#3b82f6" },
-  { key: "enrolled", label: "Enrolled", color: "#16a34a" },
-  { key: "not_interested", label: "Not interested", color: "#a3a3a3" },
+const TYPE_TAG: Record<string, string> = {
+  Workshop: "bg-amber-100 text-amber-800",
+  Internship: "bg-emerald-100 text-emerald-800",
+  Webinar: "bg-violet-100 text-violet-800",
+  Bootcamp: "bg-sky-100 text-sky-800",
+  Masterclass: "bg-rose-100 text-rose-800",
+  Course: "bg-orange-100 text-orange-800",
+};
+const THUMBS = [
+  "from-[#ff9a5c] to-[#ff5e00]",
+  "from-[#b7acff] to-[#8b7cf6]",
+  "from-[#7dd3fc] to-[#3b82f6]",
+  "from-[#86efac] to-[#16a34a]",
+  "from-[#fda4af] to-[#e11d48]",
 ];
+const DONUT = [ORANGE, VIOLET, "#4fd18b", "#5ec8f0", "#f5c451", "#d4d4dc"];
 
-const STORE_KEY = "edutou-dashboard";
-
-function readSaved(): { range: Range; programme: string } {
-  try {
-    const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}");
-    return { range: RANGES.some((r) => r.id === v.range) ? v.range : "7d", programme: typeof v.programme === "string" ? v.programme : "" };
-  } catch {
-    return { range: "7d", programme: "" };
-  }
-}
+const STORE_KEY = "edutou-overview";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /* ---------------------------------------------------------------- helpers */
 
 const n = (v: number | null | undefined) => (v ?? 0).toLocaleString("en-IN");
-const inr = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: v % 1 ? 2 : 0 })}`;
-const money = (amount: number, currency: string) =>
-  currency === "INR" ? inr(amount) : `${currency} ${amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const inr = (v: number | null | undefined) => `₹${(v ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const notPaid = (c: Counts) => c.unpaid + c.failed + c.inCheckout;
+const hourName = (h: number) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
 
-/** "2026-12-01T14:00" (already IST) -> "2 PM" / "1 Dec" / "w/c 1 Dec" */
-function bucketLabel(b: string, kind: Dashboard["bucket"], long = false) {
-  const [date, time] = b.split("T");
-  const [, m, d] = date.split("-").map(Number);
-  const day = `${d} ${MONTHS[m - 1]}`;
-  if (kind === "hour") {
-    const h = Number(time.slice(0, 2));
-    const hh = `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
-    return long ? `${day}, ${hh}` : hh;
+function readSaved() {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}");
+    return {
+      range: (REVENUE_RANGES.some((r) => r.value === v.range) ? v.range : "30d") as Range,
+      regRange: (REG_RANGES.some((r) => r.value === v.regRange) ? v.regRange : "7d") as Range,
+      programme: typeof v.programme === "string" ? v.programme : "",
+    };
+  } catch {
+    return { range: "30d" as Range, regRange: "7d" as Range, programme: "" };
   }
-  return kind === "week" ? `${long ? "Week of " : "w/c "}${day}` : day;
 }
 
-const hourName = (h: number) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+/** IST "YYYY-MM" and day of month for now. */
+function istToday() {
+  const d = new Date(Date.now() + 5.5 * 3600e3);
+  return { month: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`, day: d.getUTCDate() };
+}
+const shiftMonth = (m: string, by: number) => {
+  const [y, mo] = m.split("-").map(Number);
+  const d = new Date(Date.UTC(y, mo - 1 + by, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+
+/** "2026-12-01T14:00" (IST) -> short and long labels. */
+function bucketLabel(b: string, kind: Dashboard["bucket"], style: "short" | "long" | "weekday" = "short") {
+  const [date, time] = b.split("T");
+  const [y, m, d] = date.split("-").map(Number);
+  if (kind === "hour") {
+    const h = hourName(Number(time.slice(0, 2)));
+    return style === "long" ? `${d} ${MONTHS[m - 1]}, ${h}` : h;
+  }
+  if (style === "weekday") return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return kind === "week" ? `${style === "long" ? "Week of " : ""}${d} ${MONTHS[m - 1]}` : `${d} ${MONTHS[m - 1]}`;
+}
+
+function delta(now: number, before: number | undefined) {
+  if (before == null) return null;
+  if (before === 0) return now > 0 ? { text: "new", up: true } : null;
+  const d = ((now - before) / before) * 100;
+  return { text: `${Math.abs(d) >= 10 ? Math.round(Math.abs(d)) : Math.abs(d).toFixed(1)}%`, up: d >= 0 };
+}
 
 function ago(iso: string) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -116,45 +146,81 @@ function ago(iso: string) {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
-/** Change vs the previous window: "+40%", "new", or null when nothing to compare. */
-function delta(now: number, before: number | undefined) {
-  if (before == null) return null;
-  if (before === 0) return now > 0 ? { text: "new", up: true } : null;
-  const d = Math.round(((now - before) / before) * 100);
-  return { text: `${d > 0 ? "+" : ""}${d}%`, up: d >= 0 };
+/* ------------------------------------------------------------ small parts */
+
+function DeltaPill({ d, prev }: { d: ReturnType<typeof delta>; prev: string }) {
+  if (!d) return null;
+  return (
+    <span
+      title={prev ? `vs ${prev}` : undefined}
+      className={cx("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold", d.up ? "bg-[#4fd18b] text-[#0d3b23]" : "bg-red-100 text-red-700")}
+    >
+      {d.up ? "↗" : "↘"} {d.text}
+    </span>
+  );
 }
+
+function CardHead({ title, children }: { title: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+const Arrow = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+    <path d="M7 17 17 7M8 7h9v9" />
+  </svg>
+);
+const ChartIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+    <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+  </svg>
+);
 
 /* -------------------------------------------------------------- page */
 
-export default function DashboardPage() {
+export default function OverviewPage() {
   const { user } = useAdmin();
-  // The last chosen period and programme on this browser. (Admin pages render
-  // only in the browser, after the session check, so localStorage is available.)
   const [saved] = useState(readSaved);
   const [range, setRange] = useState<Range>(saved.range);
+  const [regRange, setRegRange] = useState<Range>(saved.regRange);
   const [programme, setProgramme] = useState(saved.programme);
+  const [month, setMonth] = useState(() => istToday().month);
   const [data, setData] = useState<Dashboard | null>(null);
+  const [regs, setRegs] = useState<Dashboard | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ range, programme }));
+      localStorage.setItem(STORE_KEY, JSON.stringify({ range, regRange, programme }));
     } catch {}
-  }, [range, programme]);
+  }, [range, regRange, programme]);
+
+  const fetchRange = useCallback(
+    (r: Range, m?: string) => {
+      const q = new URLSearchParams({ range: r });
+      if (programme) q.set("programme", programme);
+      if (m) q.set("month", m);
+      return api<{ data: Dashboard }>(`/api/cms/admin/dashboard?${q}`).then((x) => x.data);
+    },
+    [programme],
+  );
 
   const load = useCallback(() => {
     setLoading(true);
-    const q = new URLSearchParams({ range });
-    if (programme) q.set("programme", programme);
-    api<{ data: Dashboard }>(`/api/cms/admin/dashboard?${q}`)
-      .then((r) => {
-        setData(r.data);
+    Promise.all([fetchRange(range, month), regRange === range ? null : fetchRange(regRange)])
+      .then(([main, second]) => {
+        setData(main);
+        setRegs(second ?? main);
         setError("");
       })
       .catch((e) => setError(errorText(e)))
       .finally(() => setLoading(false));
-  }, [range, programme]);
+  }, [fetchRange, range, regRange, month]);
 
   // Load now, then every minute.
   useEffect(() => {
@@ -166,45 +232,21 @@ export default function DashboardPage() {
     };
   }, [load]);
 
-  const rangeInfo = RANGES.find((r) => r.id === range)!;
+  const first = user.full_name?.trim().split(" ")[0];
 
   return (
     <>
-      <PageHeader
-        title={`Welcome${user.full_name ? `, ${user.full_name.split(" ")[0]}` : ""}`}
-        description={
-          <>
-            Registrations and payments from{" "}
-            <a href={SITE_URL} target="_blank" rel="noreferrer" className="underline">{SITE_URL.replace(/^https?:\/\//, "")}</a>. Times are IST.
-          </>
-        }
-        actions={<Link href="/programmes/new" className="rounded-lg bg-[#ff5e00] px-4 py-2 text-sm font-medium text-white hover:bg-[#e65400]">+ New programme</Link>}
-      />
-
-      {/* Filters */}
-      <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Period">
-          {RANGES.map((r) => (
-            <button
-              key={r.id}
-              role="tab"
-              aria-selected={range === r.id}
-              onClick={() => setRange(r.id)}
-              className={cx(
-                "shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                range === r.id ? "bg-neutral-900 text-white" : "text-neutral-600 hover:bg-neutral-100"
-              )}
-            >
-              {r.label}
-            </button>
-          ))}
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight">{first ? `Welcome back, ${first}` : "Overview"}</h1>
+          <p className="mt-1.5 text-sm text-neutral-500">Registrations and payments from edutou.in · times in IST · updates every minute</p>
         </div>
         <div className="flex items-center gap-2">
           <select
             value={programme}
             onChange={(e) => setProgramme(e.target.value)}
             aria-label="Programme"
-            className="min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm shadow-sm lg:w-72 lg:flex-none"
+            className="min-w-0 flex-1 rounded-full bg-white px-4 py-2.5 text-sm shadow-[0_1px_2px_rgba(16,24,40,0.04)] outline-none sm:w-64 sm:flex-none"
           >
             <option value="">All programmes</option>
             {(data?.programmeOptions ?? []).map((p) => (
@@ -215,425 +257,619 @@ export default function DashboardPage() {
             ))}
             <option value="general">General enquiries</option>
           </select>
-          <button
-            onClick={load}
-            disabled={loading}
-            className="shrink-0 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-medium text-neutral-700 shadow-sm hover:border-[#ff5e00] disabled:opacity-50"
-            title={data ? `Updated ${new Date(data.generatedAt).toLocaleTimeString()}` : undefined}
-          >
-            {loading ? "Refreshing…" : "Refresh"}
-          </button>
+          <Link href="/programmes/new" className="shrink-0 rounded-full bg-gradient-to-b from-[#ff8a3d] to-[#ff5e00] px-5 py-2.5 text-sm font-medium text-white shadow-sm shadow-orange-500/20">
+            + New programme
+          </Link>
         </div>
       </div>
 
-      {error && <Notice tone="error">{error}</Notice>}
-      {!data ? (
+      {error && (
+        <div className="mb-4">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
+      {!data || !regs ? (
         !error && <Spinner />
       ) : (
-        <div className={cx("space-y-6 transition-opacity", loading && "opacity-70")}>
-          <Kpis d={data} prevLabel={rangeInfo.prev} />
-
-          <div className="grid gap-6 xl:grid-cols-3">
-            <Card
-              title="Registrations over time"
-              description={data.bucket === "hour" ? "Per hour" : data.bucket === "week" ? "Per week" : "Per day"}
-              className="xl:col-span-2"
-            >
-              <TimeChart points={data.series} bucket={data.bucket} />
-            </Card>
-            <Card title="Payment status" description="Every registration in the period">
-              <PaymentBreakdown c={data.totals} currencies={data.currencies} />
-            </Card>
+        <div className={cx("space-y-4 transition-opacity", loading && "opacity-80")}>
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
+            <RevenueCard d={data} range={range} setRange={setRange} month={month} setMonth={setMonth} />
+            <RegistrationsCard d={regs} range={regRange} setRange={setRegRange} />
           </div>
-
-          <ProgrammesTable rows={data.programmes} />
-
-          <div className="grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
-            <Card title="Follow-up status" description="Set on each enrolment">
-              <LeadFunnel s={data.statuses} />
-            </Card>
-            <Card title="Where they came from" description="utm_source on the enrol link">
-              <BarList items={data.sources} empty="No registrations yet." />
-              {data.campaigns.length > 0 && (
-                <>
-                  <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Campaigns</p>
-                  <BarList items={data.campaigns} />
-                </>
-              )}
-            </Card>
-            <Card title="Busiest hours" description="When people register (IST)">
-              <HourChart hours={data.hourly} />
-            </Card>
-            <Card title="Top cities">
-              <BarList items={data.cities} empty="No registrations yet." />
-            </Card>
-            <Card title="Profession">
-              <BarList items={data.professions} empty="No registrations yet." />
-            </Card>
-            <Card title="Messages sent" description="For registrations in the period">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.7fr)]">
+            <TopProgrammes rows={data.programmes} />
+            <PaymentBubbles c={data.totals} rangeLabel={REVENUE_RANGES.find((r) => r.value === range)!.long} />
+            <Audience d={data} className="md:col-span-2 xl:col-span-1" />
+          </div>
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <RecentList rows={data.recent} />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-1">
+              <FollowUp s={data.statuses} />
               <DeliveryHealth d={data.delivery} />
-            </Card>
+            </div>
           </div>
-
-          <RecentList rows={data.recent} />
         </div>
       )}
     </>
   );
 }
 
-/* ----------------------------------------------------------------- KPIs */
+/* --------------------------------------------------------- revenue card */
 
-function Kpis({ d, prevLabel }: { d: Dashboard; prevLabel: string }) {
-  const t = d.totals;
-  const notPaid = t.unpaid + t.failed;
-  const startedOnline = t.paid + t.inCheckout + t.unpaid + t.failed + t.refunded;
-  const inrRevenue = d.currencies.find((c) => c.currency === "INR")?.amount ?? 0;
-  const others = d.currencies.filter((c) => c.currency !== "INR");
+function RevenueCard({ d, range, setRange, month, setMonth }: { d: Dashboard; range: Range; setRange: (r: Range) => void; month: string; setMonth: (m: string) => void }) {
+  const info = REVENUE_RANGES.find((r) => r.value === range)!;
   const p = d.previous;
+  const revenue = d.currencies.find((c) => c.currency === "INR")?.amount ?? 0;
+  return (
+    <section className={SURFACE}>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="min-w-0">
+          <CardHead title="Revenue">
+            <Segmented label="Revenue period" value={range} onChange={setRange} options={REVENUE_RANGES} />
+          </CardHead>
+          <div className="mt-6 flex flex-wrap gap-x-14 gap-y-5">
+            <div>
+              <div className="flex items-center gap-3">
+                <span className="text-4xl font-medium tracking-tight tabular-nums sm:text-[44px]">{inr(revenue)}</span>
+                <DeltaPill d={delta(d.totals.revenue, p?.revenue)} prev={info.prev} />
+              </div>
+              <p className="mt-1 text-sm text-neutral-400">Collected · {info.long.toLowerCase()}</p>
+            </div>
+            <div>
+              <div className="flex items-center gap-3">
+                <span className="text-4xl font-medium tracking-tight tabular-nums sm:text-[44px]">{n(d.totals.paid)}</span>
+                <DeltaPill d={delta(d.totals.paid, p?.paid)} prev={info.prev} />
+              </div>
+              <p className="mt-1 text-sm text-neutral-400">Paid registrations</p>
+            </div>
+          </div>
+          <LineChart points={d.series} bucket={d.bucket} />
+        </div>
+        <div className="flex min-w-0 flex-col">
+          <Calendar d={d} month={month} setMonth={setMonth} />
+          <div className="mt-4 flex items-center justify-between rounded-2xl border border-neutral-100 px-4 py-3">
+            <div>
+              <p className="text-xs text-neutral-400">Collected today</p>
+              <p className="text-3xl font-medium tracking-tight tabular-nums">{inr(d.today.revenue)}</p>
+              <p className="text-xs text-neutral-400">
+                {n(d.today.paid)} paid · {n(d.today.total)} registered today
+              </p>
+            </div>
+            <IconLink href="/payments" label="Open payments">
+              <ChartIcon />
+            </IconLink>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
-  const tiles: { label: string; value: string; sub?: string; change?: ReturnType<typeof delta>; accent?: string; href?: string }[] = [
-    {
-      label: "Registrations",
-      value: n(t.total),
-      sub: d.range === "24h" ? `${n(d.today.total)} today` : `${n(d.last24h.total)} in the last 24 h`,
-      change: delta(t.total, p?.total),
-      href: "/enrolments",
-    },
-    { label: "Paid", value: n(t.paid), sub: startedOnline ? `${pct(t.paid, startedOnline)}% of online payments started` : "No online payments yet", change: delta(t.paid, p?.paid), accent: PAY.paid.color },
-    {
-      label: "Revenue",
-      value: inr(inrRevenue),
-      sub: others.length ? `+ ${others.map((c) => money(c.amount, c.currency)).join(", ")}` : t.paid ? `Avg ${inr(Math.round(inrRevenue / Math.max(1, t.paid)))} per paid seat` : "Collected online",
-      change: delta(t.revenue, p?.revenue),
-      accent: PAY.paid.color,
-    },
-    {
-      label: "Not paid",
-      value: n(notPaid),
-      sub: `${n(t.unpaid)} left checkout · ${n(t.failed)} failed${t.inCheckout ? ` · ${n(t.inCheckout)} paying now` : ""}`,
-      accent: notPaid ? PAY.unpaid.color : undefined,
-    },
-    { label: "Free registrations", value: n(t.free), sub: "No payment needed", accent: PAY.free.color },
-    { label: "Last 24 hours", value: n(d.last24h.total), sub: `${n(d.last24h.paid)} paid · ${inr(d.last24h.revenue)}`, accent: "#ff5e00" },
-  ];
+/** Registrations (violet, left axis) and revenue (orange, own scale) with a hover marker. */
+function LineChart({ points, bucket }: { points: Point[]; bucket: Dashboard["bucket"] }) {
+  const W = 640, H = 250, L = 30, R = 8, T = 44, B = 216;
+  const maxReg = Math.max(1, ...points.map((p) => p.total));
+  const top = maxReg <= 4 ? 4 : Math.ceil(maxReg / 4) * 4;
+  const maxRev = Math.max(1, ...points.map((p) => p.revenue));
+  const best = points.reduce((bi, p, i) => (p.total > points[bi].total ? i : bi), Math.max(0, points.length - 1));
+  const [hover, setHover] = useState<number | null>(null);
+  const at = hover ?? best;
+  const xs = (i: number) => L + (points.length <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (points.length - 1));
+  const yReg = (v: number) => B - (v / top) * (B - T);
+  const yRev = (v: number) => B - (v / maxRev) * (B - T) * 0.85;
+  const path = (ys: number[]) =>
+    ys
+      .map((y, i) => {
+        if (!i) return `M${xs(0)},${y}`;
+        const px = xs(i - 1), x = xs(i), cx = (px + x) / 2;
+        return `C${cx},${ys[i - 1]} ${cx},${y} ${x},${y}`;
+      })
+      .join(" ");
+  const reg = points.map((p) => yReg(p.total));
+  const rev = points.map((p) => yRev(p.revenue));
+  const every = Math.max(1, Math.ceil(points.length / 8));
+  const total = points.reduce((a, p) => a + p.total, 0);
+  const cur = points[at];
+
+  if (total === 0) return <p className="flex h-[250px] items-center justify-center text-sm text-neutral-400">No registrations in this period yet.</p>;
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-      {tiles.map((k) => {
-        const body = (
-          <>
-            <div className="flex items-center gap-2">
-              {k.accent && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: k.accent }} />}
-              <p className="truncate text-sm text-neutral-500">{k.label}</p>
-            </div>
-            <p className="mt-1.5 text-2xl font-bold tabular-nums sm:text-3xl">{k.value}</p>
-            {k.change && (
-              <p className={cx("mt-1 text-xs font-medium", k.change.up ? "text-green-700" : "text-red-600")} title={prevLabel ? `vs ${prevLabel}` : undefined}>
-                {k.change.up ? "▲" : "▼"} {k.change.text} <span className="font-normal text-neutral-400">vs {prevLabel}</span>
-              </p>
-            )}
-            {k.sub && <p className="mt-1 text-xs leading-snug text-neutral-500">{k.sub}</p>}
-          </>
-        );
-        const cls = "block rounded-xl border border-neutral-200 bg-white p-4 shadow-sm";
-        return k.href ? (
-          <Link key={k.label} href={k.href} className={cx(cls, "hover:border-[#ff5e00]")}>{body}</Link>
-        ) : (
-          <div key={k.label} className={cls}>{body}</div>
-        );
-      })}
+    <div className="relative mt-4">
+      {cur && (
+        <div className="pointer-events-none absolute top-0 z-10 flex -translate-x-1/2 gap-1.5 whitespace-nowrap" style={{ left: `${Math.min(80, Math.max(20, (xs(at) / W) * 100))}%` }}>
+          <span className="flex items-center gap-1.5 rounded-full bg-[#26272d] px-3 py-1 text-xs text-white">
+            <i className="h-1.5 w-1.5 rounded-full" style={{ background: VIOLET }} />
+            {n(cur.total)} registered
+          </span>
+          <span className="flex items-center gap-1.5 rounded-full bg-[#26272d] px-3 py-1 text-xs text-white">
+            <i className="h-1.5 w-1.5 rounded-full" style={{ background: ORANGE }} />
+            {inr(cur.revenue)}
+          </span>
+        </div>
+      )}
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Registrations and revenue over time" onMouseLeave={() => setHover(null)}>
+        <defs>
+          <linearGradient id="regFill" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stopColor={VIOLET} stopOpacity=".22" />
+            <stop offset="1" stopColor={VIOLET} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {[0, top / 2, top].map((v) => (
+          <g key={v}>
+            <text x="0" y={yReg(v) + 4} fontSize="11" fill="#a3a3ad">{v}</text>
+            <line x1={L} x2={W - R} y1={yReg(v)} y2={yReg(v)} stroke="#f1f1f4" />
+          </g>
+        ))}
+        {points.map((p, i) => (
+          <line key={p.bucket} x1={xs(i)} x2={xs(i)} y1={reg[i]} y2={B} stroke={VIOLET} strokeOpacity=".08" strokeWidth={Math.max(2, Math.min(6, (W - L) / points.length / 3))} />
+        ))}
+        <path d={`${path(reg)} L${xs(points.length - 1)},${B} L${xs(0)},${B} Z`} fill="url(#regFill)" />
+        <path d={path(reg)} fill="none" stroke={VIOLET} strokeWidth="2.5" />
+        <path d={path(rev)} fill="none" stroke={ORANGE} strokeWidth="2.5" />
+        <line x1={xs(at)} x2={xs(at)} y1={T - 14} y2={B} stroke="#26272d" strokeDasharray="4 4" />
+        <circle cx={xs(at)} cy={reg[at]} r="6" fill="#fff" stroke={VIOLET} strokeWidth="2.5" />
+        {points.map((p, i) => {
+          const show = i % every === 0 || i === at;
+          if (!show) return null;
+          const label = bucketLabel(p.bucket, bucket).replace(/ [A-Z][a-z]{2}$/, "");
+          return i === at ? (
+            <g key={p.bucket}>
+              <rect x={xs(i) - 22} y={B + 8} width="44" height="22" rx="11" fill="#26272d" />
+              <text x={xs(i)} y={B + 23} textAnchor="middle" fontSize="11" fill="#fff">{label}</text>
+            </g>
+          ) : (
+            Math.abs(i - at) >= every / 1.5 && (
+              <text key={p.bucket} x={xs(i)} y={B + 23} textAnchor="middle" fontSize="11" fill="#a3a3ad">{label}</text>
+            )
+          );
+        })}
+        {points.map((p, i) => (
+          <rect
+            key={`h${p.bucket}`}
+            x={xs(i) - (W - L) / points.length / 2}
+            y={0}
+            width={(W - L) / points.length}
+            height={B}
+            fill="transparent"
+            onMouseEnter={() => setHover(i)}
+            onClick={() => setHover(i)}
+          >
+            <title>{`${bucketLabel(p.bucket, bucket, "long")}: ${p.total} registered, ${p.paid} paid, ${inr(p.revenue)}`}</title>
+          </rect>
+        ))}
+      </svg>
+      <div className="flex gap-4 text-xs text-neutral-500">
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: VIOLET }} />Registrations</span>
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: ORANGE }} />Revenue</span>
+        {cur && <span className="ml-auto">{bucketLabel(cur.bucket, bucket, "long")}</span>}
+      </div>
     </div>
   );
 }
 
-/* ---------------------------------------------------------- time chart */
-
-function TimeChart({ points, bucket }: { points: Point[]; bucket: Dashboard["bucket"] }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(1, ...points.map((p) => p.total));
-  const total = points.reduce((a, p) => a + p.total, 0);
-  // Nice y-axis: 0, half, max rounded up.
-  const top = max <= 4 ? max : Math.ceil(max / 2) * 2;
-  const labelEvery = Math.max(1, Math.ceil(points.length / 8));
-  const labelEveryPhone = Math.max(1, Math.ceil(points.length / 4));
-  const shown = hover != null ? points[hover] : null;
-
-  if (total === 0) return <p className="py-16 text-center text-sm text-neutral-500">No registrations in this period.</p>;
+/** Month calendar: programme start dates (violet), days with registrations (dot), today (outline). */
+function Calendar({ d, month, setMonth }: { d: Dashboard; month: string; setMonth: (m: string) => void }) {
+  const [y, m] = month.split("-").map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7; // Monday first
+  const prevDays = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
+  const today = istToday();
+  const byDay = new Map(d.calendar.days.map((x) => [x.day, x]));
+  const events = new Map<number, string[]>();
+  for (const e of d.calendar.events) {
+    const day = Number(e.date.slice(8, 10));
+    events.set(day, [...(events.get(day) ?? []), e.title]);
+  }
+  const trail = (7 - ((lead + days) % 7)) % 7;
 
   return (
     <div>
-      <div className="mb-3 flex min-h-[40px] flex-wrap items-end justify-between gap-2 text-sm">
-        {shown ? (
-          <div>
-            <p className="font-semibold">{bucketLabel(shown.bucket, bucket, true)}</p>
-            <p className="text-neutral-600">
-              {n(shown.total)} registered · <span className="text-green-700">{n(shown.paid)} paid</span> · <span className="text-orange-600">{n(shown.unpaid)} not paid</span>
-              {shown.free > 0 && <> · <span className="text-blue-600">{n(shown.free)} free</span></>}
-              {shown.revenue > 0 && <> · {inr(shown.revenue)}</>}
-            </p>
-          </div>
-        ) : (
-          <p className="text-neutral-500">Hover or tap a bar for details.</p>
-        )}
-        <div className="flex gap-3 text-xs text-neutral-600">
-          <Legend color={PAY.paid.color} label="Paid" />
-          <Legend color={PAY.unpaid.color} label="Not paid" />
-          <Legend color={PAY.free.color} label="Free" />
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 rounded-full bg-[#f1f1f4] p-1">
+          <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month" className="grid h-7 w-7 place-items-center rounded-full text-neutral-500 hover:bg-white">‹</button>
+          <span className="px-1 text-sm font-medium">{MONTHS_LONG[m - 1]} {y}</span>
+          <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month" className="grid h-7 w-7 place-items-center rounded-full text-neutral-500 hover:bg-white">›</button>
         </div>
+        <IconLink href="/programmes" label="Programmes">
+          <Arrow />
+        </IconLink>
       </div>
-      <div className="flex gap-2">
-        <div className="flex h-48 flex-col justify-between pb-0 text-right text-[11px] tabular-nums text-neutral-400">
-          <span>{top}</span>
-          <span>{top > 1 ? Math.round(top / 2) : ""}</span>
-          <span>0</span>
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="relative flex h-48 items-end gap-[2px] border-b border-l border-neutral-200" onMouseLeave={() => setHover(null)}>
-            <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-neutral-100" />
-            <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-neutral-100" />
-            {points.map((p, i) => {
-              const h = (v: number) => `${(v / top) * 100}%`;
-              return (
-                <button
-                  key={p.bucket}
-                  type="button"
-                  onMouseEnter={() => setHover(i)}
-                  onFocus={() => setHover(i)}
-                  onClick={() => setHover(i)}
-                  aria-label={`${bucketLabel(p.bucket, bucket, true)}: ${p.total} registrations, ${p.paid} paid`}
-                  className={cx("relative flex h-full flex-1 flex-col justify-end rounded-t-sm outline-none", hover === i ? "bg-neutral-100" : "hover:bg-neutral-50")}
-                >
-                  <span className="block w-full" style={{ height: h(p.free), background: PAY.free.color }} />
-                  <span className="block w-full" style={{ height: h(p.unpaid), background: PAY.unpaid.color }} />
-                  <span className="block w-full rounded-b-none" style={{ height: h(p.paid), background: PAY.paid.color }} />
-                </button>
-              );
-            })}
-          </div>
-          {/* Fewer date labels on phones so they never overlap. */}
-          {[
-            { every: labelEveryPhone, cls: "flex sm:hidden" },
-            { every: labelEvery, cls: "hidden sm:flex" },
-          ].map((row) => (
-            <div key={row.cls} className={cx("mt-1 gap-[2px] text-[11px] text-neutral-400", row.cls)}>
-              {points.map((p, i) => (
-                <span key={p.bucket} className="flex-1 overflow-visible whitespace-nowrap text-center">
-                  {i % row.every === 0 ? bucketLabel(p.bucket, bucket) : ""}
-                </span>
-              ))}
-            </div>
-          ))}
-        </div>
+      <div className="mt-4 grid grid-cols-7 gap-1.5 text-center">
+        {["M", "T", "W", "T", "F", "S", "S"].map((w, i) => (
+          <span key={i} className="text-[11px] text-neutral-400">{w}</span>
+        ))}
+        {Array.from({ length: lead }, (_, i) => (
+          <span key={`p${i}`} className="grid h-9 place-items-center rounded-xl bg-[#fafafc] text-xs text-neutral-300">{prevDays - lead + i + 1}</span>
+        ))}
+        {Array.from({ length: days }, (_, i) => {
+          const day = i + 1;
+          const stat = byDay.get(day);
+          const ev = events.get(day);
+          const isToday = month === today.month && day === today.day;
+          const tip = [ev?.join(", "), stat ? `${stat.total} registered · ${stat.paid} paid · ${inr(stat.revenue)}` : ""].filter(Boolean).join("\n");
+          return (
+            <span
+              key={day}
+              title={tip || undefined}
+              className={cx(
+                "relative grid h-9 place-items-center rounded-xl text-[13px]",
+                ev ? "bg-gradient-to-b from-[#b7acff] to-[#8b7cf6] font-semibold text-white" : "bg-[#f6f6f9] text-neutral-600",
+                isToday && !ev && "font-semibold text-neutral-900 ring-2 ring-inset ring-[#ff5e00]",
+                isToday && ev && "ring-2 ring-[#ff5e00]",
+              )}
+            >
+              {day}
+              {stat && stat.total > 0 && <i className={cx("absolute bottom-1 h-1 w-1 rounded-full", ev ? "bg-white" : "bg-[#ff5e00]")} />}
+            </span>
+          );
+        })}
+        {Array.from({ length: trail }, (_, i) => (
+          <span key={`n${i}`} className="grid h-9 place-items-center rounded-xl bg-[#fafafc] text-xs text-neutral-300">{i + 1}</span>
+        ))}
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-400">
+        <span className="flex items-center gap-1"><i className="h-2 w-2 rounded-sm bg-[#8b7cf6]" />Programme starts</span>
+        <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-[#ff5e00]" />Registrations</span>
       </div>
     </div>
   );
 }
 
-function Legend({ color, label }: { color: string; label: string }) {
+/* ---------------------------------------------------- registrations card */
+
+function RegistrationsCard({ d, range, setRange }: { d: Dashboard; range: Range; setRange: (r: Range) => void }) {
+  const info = REVENUE_RANGES.find((r) => r.value === range)!;
+  const pts = d.series;
+  const max = Math.max(1, ...pts.map((p) => p.total));
+  const best = pts.reduce((bi, p, i) => (p.total > pts[bi].total ? i : bi), Math.max(0, pts.length - 1));
+  const H = 220;
+  const every = pts.length > 12 ? Math.ceil(pts.length / 6) : 1;
+  const label = (p: Point) => (d.bucket === "hour" ? bucketLabel(p.bucket, "hour") : pts.length <= 8 ? bucketLabel(p.bucket, d.bucket, "weekday") : bucketLabel(p.bucket, d.bucket).split(" ")[0]);
+
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className="h-2.5 w-2.5 rounded-sm" style={{ background: color }} />
-      {label}
-    </span>
+    <section className={cx(SURFACE, "flex flex-col")}>
+      <CardHead title="Registrations">
+        <Segmented label="Registrations period" value={range} onChange={setRange} options={REG_RANGES} />
+      </CardHead>
+      <div className="mt-6 flex items-start justify-between gap-3">
+        <div>
+          <p className="text-4xl font-medium tracking-tight tabular-nums sm:text-[44px]">{n(d.totals.total)}</p>
+          <p className="mt-1 text-sm text-neutral-400">{info.long}</p>
+          <div className="mt-1">
+            <DeltaPill d={delta(d.totals.total, d.previous?.total)} prev={info.prev} />
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Link href="/payments" className="flex h-[76px] w-[100px] flex-col justify-between rounded-2xl bg-gradient-to-br from-[#f1edff] to-white p-3 ring-1 ring-inset ring-[#eee9ff]">
+            <span className="text-[11px] font-semibold text-[#6d5ee0]">● Paid</span>
+            <span className="text-right text-2xl font-medium tabular-nums">{n(d.totals.paid)}</span>
+          </Link>
+          <Link href="/payments" className="flex h-[76px] w-[100px] flex-col justify-between rounded-2xl bg-gradient-to-br from-[#fff0e6] to-white p-3 ring-1 ring-inset ring-[#ffe5d4]">
+            <span className="text-[11px] font-semibold text-[#e65400]">● Not paid</span>
+            <span className="text-right text-2xl font-medium tabular-nums">{n(notPaid(d.totals))}</span>
+          </Link>
+        </div>
+      </div>
+
+      <div className="mt-6 flex flex-1 items-end gap-1 sm:gap-1.5" style={{ minHeight: H + 26 }}>
+        {pts.map((p, i) => {
+          const scale = (v: number) => (v / max) * (H - 34);
+          const hl = i === best && p.total > 0;
+          const np = p.unpaid;
+          const tip = `${bucketLabel(p.bucket, d.bucket, "long")}: ${p.total} registered · ${p.paid} paid · ${np} not paid · ${p.free} free`;
+          return (
+            <div key={p.bucket} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={tip}>
+              {hl ? (
+                <>
+                  {p.paid > 0 && (
+                    <div className="relative flex w-full justify-center rounded-xl bg-gradient-to-b from-[#b7acff] to-[#8b7cf6]" style={{ height: scale(p.paid) + 18 }}>
+                      {pts.length <= 12 && <span className="absolute top-1 rounded-full bg-white px-1.5 text-xs font-semibold">{p.paid}</span>}
+                    </div>
+                  )}
+                  {np > 0 && (
+                    <div className="relative flex w-full justify-center rounded-xl bg-gradient-to-b from-[#ff9a5c] to-[#ff5e00]" style={{ height: scale(np) + 18 }}>
+                      {pts.length <= 12 && <span className="absolute top-1 rounded-full bg-white px-1.5 text-xs font-semibold">{np}</span>}
+                    </div>
+                  )}
+                  {p.free > 0 && <div className="w-full rounded-xl bg-[repeating-linear-gradient(135deg,#f4f4f7_0_6px,#e6e6ee_6px_7px)]" style={{ height: scale(p.free) + 8 }} />}
+                </>
+              ) : (
+                <>
+                  <div className="relative w-full rounded-xl bg-[#f4f4f7]" style={{ height: scale(p.paid + np) + 10 }}>
+                    {pts.length <= 12 && <i className="absolute left-1/2 top-2 h-0.5 w-3 -translate-x-1/2 rounded bg-[#cfcfd8]" />}
+                  </div>
+                  <div className="w-full rounded-xl bg-[repeating-linear-gradient(135deg,#f4f4f7_0_6px,#e6e6ee_6px_7px)]" style={{ height: scale(p.free) + 8 }} />
+                </>
+              )}
+              <span className="h-4 whitespace-nowrap text-[11px] text-neutral-400">{i % every === 0 || hl ? label(p) : ""}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-2 flex justify-center gap-4 text-[11px] text-neutral-500">
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: VIOLET }} />Paid</span>
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: ORANGE }} />Not paid</span>
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-[#d8d8e0]" />Free</span>
+      </div>
+    </section>
   );
 }
 
-/* ------------------------------------------------------ payment status */
+/* -------------------------------------------------------- top programmes */
 
-function PaymentBreakdown({ c, currencies }: { c: Counts; currencies: Dashboard["currencies"] }) {
-  const items = PAY_ORDER.map((k) => ({ k, v: c[k] })).filter((x) => x.v > 0);
-  if (c.total === 0) return <p className="py-10 text-center text-sm text-neutral-500">No registrations in this period.</p>;
+function TopProgrammes({ rows }: { rows: ProgrammeRow[] }) {
+  const sorted = useMemo(() => [...rows].sort((a, b) => b.total - a.total || a.title.localeCompare(b.title)), [rows]);
   return (
-    <div className="space-y-4">
-      <div className="flex h-3 overflow-hidden rounded-full bg-neutral-100">
-        {items.map(({ k, v }) => (
-          <span key={k} style={{ width: `${(v / c.total) * 100}%`, background: PAY[k].color }} title={`${PAY[k].label}: ${v}`} />
-        ))}
+    <section className={cx(SURFACE, "flex flex-col")}>
+      <CardHead title="Top programmes">
+        <IconLink href="/programmes" label="All programmes">
+          <Arrow />
+        </IconLink>
+      </CardHead>
+      {sorted.length === 0 ? (
+        <p className="mt-6 text-sm text-neutral-400">No programmes yet.</p>
+      ) : (
+        <ul className="-mx-1 mt-4 max-h-[300px] space-y-2 overflow-y-auto px-1">
+          {sorted.map((r, i) => {
+            const m = r.programme;
+            const initials = (r.title.match(/\b[A-Za-z]/g) ?? ["?"]).slice(0, 2).join("").toUpperCase();
+            return (
+              <li key={r.key}>
+                <Link href={m ? `/programmes/${m.id}` : "/enrolments"} className={cx("flex items-center gap-3 rounded-2xl p-1.5 transition hover:bg-[#f6f6f9]", i === 0 && "bg-gradient-to-r from-[#f6f6f9] to-white")}>
+                  {typeof m?.image === "string" && m.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={previewUrl(m.image)} alt="" className="h-14 w-12 shrink-0 rounded-xl object-cover" />
+                  ) : (
+                    <span className={cx("grid h-14 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-b text-base font-bold text-white", THUMBS[i % THUMBS.length])}>{initials}</span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{r.key === "general" ? "General enquiries" : r.title}</span>
+                    <span className="mt-1 flex items-center gap-1.5">
+                      {m?.type && <span className={cx("rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold", TYPE_TAG[m.type] ?? "bg-neutral-100 text-neutral-700")}>{m.type}</span>}
+                      <span className="truncate text-[11px] text-neutral-400">
+                        {m?.seats ? `${n(m.filled)}/${n(m.seats)} seats` : `${n(r.paid)} paid`}
+                        {m && !m.open ? " · closed" : ""}
+                      </span>
+                    </span>
+                  </span>
+                  <span className={cx("grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-xl tabular-nums", i === 0 ? "bg-gradient-to-b from-[#ede8ff] to-[#f8f6ff]" : "bg-[#f6f6f9]")}>{n(r.total)}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/* -------------------------------------------------------- payment bubbles */
+
+function PaymentBubbles({ c, rangeLabel }: { c: Counts; rangeLabel: string }) {
+  const items = [
+    { key: "paid", label: "Paid", v: c.paid, bg: "bg-gradient-to-b from-[#b7acff] to-[#8b7cf6]", ink: "text-[#1c1640]" },
+    { key: "free", label: "Free", v: c.free, bg: "bg-[repeating-linear-gradient(135deg,#ffb27f_0_7px,#ff9a5c_7px_9px)]", ink: "text-[#3b1600]" },
+    { key: "notpaid", label: "Not paid", v: c.unpaid + c.inCheckout, bg: "bg-gradient-to-b from-[#9be7ff] to-[#5ec8f0]", ink: "text-[#05364a]" },
+    { key: "failed", label: "Failed", v: c.failed + c.refunded, bg: "bg-[#d9f7e6]", ink: "text-[#0f5a32]" },
+  ]
+    .filter((x) => x.v > 0)
+    .sort((a, b) => b.v - a.v);
+  // Slots like the reference: big bottom-left, overlapping bottom-right, top, small top-right (in % of a 300×260 box).
+  const slots = [
+    { size: 58, left: 33, top: 60, text: "text-[40px]" },
+    { size: 42, left: 72, top: 70, text: "text-[28px]" },
+    { size: 30, left: 56, top: 19, text: "text-[20px]" },
+    { size: 15, left: 85, top: 26, text: "text-sm" },
+  ];
+  return (
+    <section className={cx(SURFACE, "flex flex-col")}>
+      <CardHead title="Payment status">
+        <IconLink href="/payments" label="Payments">
+          <Arrow />
+        </IconLink>
+      </CardHead>
+      <p className="mt-1 text-xs text-neutral-400">{rangeLabel} · {n(c.total)} registrations</p>
+      {c.total === 0 ? (
+        <p className="flex flex-1 items-center justify-center py-16 text-sm text-neutral-400">No registrations in this period.</p>
+      ) : (
+        <div className="relative mx-auto mt-2 aspect-[300/260] w-full max-w-[320px]">
+          {items.map((x, i) => {
+            const s = slots[i];
+            return (
+              <div
+                key={x.key}
+                title={`${x.label}: ${x.v}`}
+                className={cx("absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full text-center ring-4 ring-white", x.bg, x.ink)}
+                style={{ width: `${s.size}%`, aspectRatio: "1", left: `${s.left}%`, top: `${s.top}%`, zIndex: i + 1 }}
+              >
+                <b className={cx("font-medium leading-none tracking-tight", s.text)}>{pct(x.v, c.total)}%</b>
+                {i < 3 && <small className="mt-1 text-[11px]">{x.label} · {n(x.v)}</small>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {items.length > 3 && <p className="text-center text-xs text-neutral-400">{items[3].label} · {n(items[3].v)}</p>}
+    </section>
+  );
+}
+
+/* ----------------------------------------------- sources, hours, cities */
+
+function Audience({ d, className }: { d: Dashboard; className?: string }) {
+  const src = d.sources.slice(0, 5);
+  const rest = d.sources.slice(5).reduce((a, s) => a + s.count, 0);
+  const parts = rest ? [...src, { label: "Other", count: rest }] : src;
+  const total = parts.reduce((a, s) => a + s.count, 0);
+  // Each slice starts where the previous one ended (12 o'clock = offset 25).
+  const slices = parts.map((s, i) => {
+    const before = parts.slice(0, i).reduce((a, x) => a + x.count, 0);
+    return { ...s, len: total ? (s.count / total) * 100 : 0, offset: 25 - (total ? (before / total) * 100 : 0) };
+  });
+  const hours = d.hourly;
+  const hmax = Math.max(1, ...hours);
+  const peak = hours.indexOf(Math.max(...hours));
+  const htotal = hours.reduce((a, b) => a + b, 0);
+  const cities = d.cities.slice(0, 5);
+
+  return (
+    <section className={cx(SURFACE, className)}>
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-[minmax(0,1fr)_220px]">
+        <div className="min-w-0">
+          <CardHead title="Where they came from" />
+          {total === 0 ? (
+            <p className="mt-6 text-sm text-neutral-400">No registrations in this period.</p>
+          ) : (
+            <div className="mt-4 flex items-center gap-5">
+              <svg viewBox="0 0 42 42" className="h-32 w-32 shrink-0" role="img" aria-label="Registrations by source">
+                <circle cx="21" cy="21" r="15.9" fill="none" stroke="#f4f4f7" strokeWidth="6" />
+                {slices.map((s, i) => (
+                  <circle
+                    key={s.label}
+                    cx="21"
+                    cy="21"
+                    r="15.9"
+                    fill="none"
+                    stroke={DONUT[i % DONUT.length]}
+                    strokeWidth="6"
+                    pathLength={100}
+                    strokeDasharray={`${Math.max(0.5, s.len - (slices.length > 1 ? 1.5 : 0))} ${100 - Math.max(0.5, s.len - (slices.length > 1 ? 1.5 : 0))}`}
+                    strokeDashoffset={s.offset}
+                  />
+                ))}
+                <text x="21" y="21" textAnchor="middle" fontSize="7" fontWeight="600" fill="#17181c">{n(total)}</text>
+                <text x="21" y="26.5" textAnchor="middle" fontSize="3" fill="#a3a3ad">registrations</text>
+              </svg>
+              <ul className="min-w-0 flex-1 space-y-2 text-sm">
+                {parts.map((s, i) => (
+                  <li key={s.label} className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <i className="h-2 w-2 shrink-0 rounded-full" style={{ background: DONUT[i % DONUT.length] }} />
+                      <span className="truncate capitalize">{s.label}</span>
+                    </span>
+                    <b className="font-semibold tabular-nums">{n(s.count)}</b>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {htotal > 0 && (
+            <div className="mt-6">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold">Busiest hours</p>
+                <p className="text-xs text-neutral-400">Peak {hourName(peak)}–{hourName((peak + 1) % 24)}</p>
+              </div>
+              <div className="mt-2 flex h-16 items-end gap-[3px]">
+                {hours.map((v, h) => (
+                  <i
+                    key={h}
+                    title={`${hourName(h)}: ${v}`}
+                    className={cx("flex-1 rounded-t", h === peak ? "bg-gradient-to-b from-[#ff9a5c] to-[#ff5e00]" : v ? "bg-[#ffe3d1]" : "bg-[#f4f4f7]")}
+                    style={{ height: `${Math.max(6, (v / hmax) * 100)}%` }}
+                  />
+                ))}
+              </div>
+              <div className="mt-1 flex justify-between text-[10px] text-neutral-400">
+                <span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>11 PM</span>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-4xl font-medium tracking-tight tabular-nums">{n(d.cities.length)}</p>
+              <p className="text-sm text-neutral-400">Top cities</p>
+            </div>
+            <IconLink href="/enrolments" label="Registrations">
+              <Arrow />
+            </IconLink>
+          </div>
+          <ul className="mt-4 space-y-1">
+            {cities.length === 0 && <li className="text-sm text-neutral-400">No registrations yet.</li>}
+            {cities.map((c, i) => (
+              <li key={c.label} className={cx("flex items-center justify-between rounded-xl px-3 py-2.5 text-sm", i === 0 && "bg-gradient-to-r from-[#f1edff] to-white ring-1 ring-inset ring-[#eee9ff]")}>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <em className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-[10px] font-bold not-italic text-white" style={{ background: DONUT[i % DONUT.length] }}>
+                    {c.label.slice(0, 2).toUpperCase()}
+                  </em>
+                  <span className="truncate">{c.label}</span>
+                </span>
+                <b className="font-semibold tabular-nums">{n(c.count)}</b>
+              </li>
+            ))}
+          </ul>
+          {d.professions.length > 0 && (
+            <p className="mt-3 text-xs text-neutral-400">
+              Mostly {d.professions[0].label.toLowerCase()}s ({pct(d.professions[0].count, d.totals.total)}%)
+            </p>
+          )}
+        </div>
       </div>
-      <ul className="space-y-2.5">
-        {PAY_ORDER.map((k) => (
-          <li key={k} className={cx("flex items-center justify-between gap-3 text-sm", c[k] === 0 && "opacity-45")}>
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: PAY[k].color }} />
-              <span className="whitespace-nowrap font-medium">{PAY[k].label}</span>
-              <span className="hidden truncate text-xs text-neutral-400 sm:inline">{PAY[k].hint}</span>
-            </span>
-            <span className="shrink-0 tabular-nums">
-              {n(c[k])} <span className="text-xs text-neutral-400">{pct(c[k], c.total)}%</span>
-            </span>
+    </section>
+  );
+}
+
+/* --------------------------------------------------------- bottom row */
+
+function RecentList({ rows }: { rows: Recent[] }) {
+  return (
+    <section className={SURFACE}>
+      <CardHead title="Latest registrations">
+        <Link href="/enrolments" className="rounded-full bg-[#f1f1f4] px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-[#e8e8ee]">View all</Link>
+      </CardHead>
+      {rows.length === 0 ? (
+        <p className="mt-6 text-sm text-neutral-400">No registrations in this period.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-neutral-100">
+          {rows.map((e) => (
+            <li key={e.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#f1f1f4] text-sm font-semibold text-neutral-600">{e.name.charAt(0).toUpperCase()}</span>
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{e.name}</span>
+                  <span className="block truncate text-neutral-400">{e.programme_title}{e.city ? ` · ${e.city}` : ""}</span>
+                </span>
+              </span>
+              <span className="flex shrink-0 flex-col items-end gap-1">
+                <Badge tone={PAY[e.pay].tone}>
+                  {PAY[e.pay].label}
+                  {e.pay === "paid" && e.amount ? ` · ${inr(Number(e.amount))}` : ""}
+                </Badge>
+                <span className="text-xs text-neutral-400">{ago(e.created_at)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function FollowUp({ s }: { s: Dashboard["statuses"] }) {
+  const rows = [
+    { key: "new" as const, label: "New", color: ORANGE },
+    { key: "contacted" as const, label: "Contacted", color: "#5ec8f0" },
+    { key: "enrolled" as const, label: "Enrolled", color: VIOLET },
+    { key: "not_interested" as const, label: "Not interested", color: "#d4d4dc" },
+  ];
+  const total = rows.reduce((a, r) => a + s[r.key], 0);
+  return (
+    <section className={SURFACE}>
+      <CardHead title="Follow-up" />
+      <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-[#f4f4f7]">
+        {rows.map((r) => s[r.key] > 0 && <span key={r.key} style={{ width: `${pct(s[r.key], total)}%`, background: r.color }} />)}
+      </div>
+      <ul className="mt-4 grid grid-cols-2 gap-2">
+        {rows.map((r) => (
+          <li key={r.key} className="rounded-2xl bg-[#f6f6f9] px-3 py-2.5">
+            <span className="flex items-center gap-1.5 text-xs text-neutral-500"><i className="h-2 w-2 rounded-full" style={{ background: r.color }} />{r.label}</span>
+            <span className="mt-0.5 block text-xl font-medium tabular-nums">{n(s[r.key])}</span>
           </li>
         ))}
       </ul>
-      {currencies.length > 0 && (
-        <div className="border-t border-neutral-100 pt-3 text-sm">
-          {currencies.map((x) => (
-            <p key={x.currency} className="flex justify-between">
-              <span className="text-neutral-500">Collected ({x.paid} paid)</span>
-              <span className="font-semibold tabular-nums">{money(x.amount, x.currency)}</span>
-            </p>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* --------------------------------------------------------- programmes */
-
-function ProgrammesTable({ rows }: { rows: ProgrammeRow[] }) {
-  const [sort, setSort] = useState<"total" | "paid" | "revenue">("total");
-  const sorted = useMemo(() => [...rows].sort((a, b) => b[sort] - a[sort] || a.title.localeCompare(b.title)), [rows, sort]);
-  return (
-    <Card
-      title="By programme"
-      description="Registrations in the period · seats are live"
-      actions={
-        <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-sm" aria-label="Sort by">
-          <option value="total">Most registrations</option>
-          <option value="paid">Most paid</option>
-          <option value="revenue">Most revenue</option>
-        </select>
-      }
-    >
-      {sorted.length === 0 ? (
-        <p className="text-sm text-neutral-500">No programmes yet.</p>
-      ) : (
-        <div className="-mx-5 overflow-x-auto px-5">
-          <table className="w-full min-w-[720px] text-sm">
-            <thead>
-              <tr className="border-b border-neutral-200 text-left text-xs uppercase tracking-wide text-neutral-400">
-                <th className="py-2 pr-3 font-semibold">Programme</th>
-                <th className="px-3 py-2 text-right font-semibold">Registered</th>
-                <th className="px-3 py-2 text-right font-semibold">Paid</th>
-                <th className="px-3 py-2 text-right font-semibold">Not paid</th>
-                <th className="px-3 py-2 text-right font-semibold">Free</th>
-                <th className="px-3 py-2 text-right font-semibold">Revenue</th>
-                <th className="py-2 pl-3 font-semibold">Seats</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-100">
-              {sorted.map((r) => {
-                const m = r.programme;
-                const notPaid = r.unpaid + r.failed + r.inCheckout;
-                return (
-                  <tr key={r.key} className="align-middle">
-                    <td className="max-w-[280px] py-2.5 pr-3">
-                      {m ? (
-                        <Link href={`/programmes/${m.id}`} className="block truncate font-medium hover:text-[#c74a00]">{r.title}</Link>
-                      ) : (
-                        <span className="block truncate font-medium">{r.key === "general" ? "General enquiries" : r.title}</span>
-                      )}
-                      {m && (
-                        <span className="mt-0.5 inline-block">
-                          {m.status !== "published" ? <Badge tone="neutral">{m.status}</Badge> : m.open ? <Badge tone="green">Open</Badge> : <Badge tone="red">Closed</Badge>}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{n(r.total)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-green-700">{n(r.paid)}</td>
-                    <td className={cx("px-3 py-2.5 text-right tabular-nums", notPaid ? "text-orange-600" : "text-neutral-400")}>{n(notPaid)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-neutral-600">{n(r.free)}</td>
-                    <td className="px-3 py-2.5 text-right font-medium tabular-nums">{r.revenue ? inr(r.revenue) : "—"}</td>
-                    <td className="w-44 py-2.5 pl-3">
-                      {m?.seats ? (
-                        <div>
-                          <div className="flex justify-between text-xs tabular-nums text-neutral-500">
-                            <span>{n(m.filled)} / {n(m.seats)}</span>
-                            <span>{Math.max(0, m.seats - m.filled)} left</span>
-                          </div>
-                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-neutral-100">
-                            <div
-                              className="h-full rounded-full"
-                              style={{ width: `${Math.min(100, pct(m.filled, m.seats))}%`, background: m.filled >= m.seats ? "#dc2626" : pct(m.filled, m.seats) >= 80 ? "#f59e0b" : "#16a34a" }}
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-neutral-400">{m ? `${n(m.filled)} registered · no limit` : "—"}</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
-  );
-}
-
-/* --------------------------------------------------------- small cards */
-
-function LeadFunnel({ s }: { s: Dashboard["statuses"] }) {
-  const total = LEAD.reduce((a, l) => a + s[l.key], 0);
-  return (
-    <div className="space-y-3">
-      {LEAD.map((l) => (
-        <Link key={l.key} href="/enrolments" className="block rounded-md hover:bg-neutral-50">
-          <div className="flex justify-between text-sm">
-            <span className="font-medium">{l.label}</span>
-            <span className="tabular-nums">
-              {n(s[l.key])} <span className="text-xs text-neutral-400">{pct(s[l.key], total)}%</span>
-            </span>
-          </div>
-          <div className="mt-1 h-2 overflow-hidden rounded-full bg-neutral-100">
-            <div className="h-full rounded-full" style={{ width: `${pct(s[l.key], total)}%`, background: l.color }} />
-          </div>
-        </Link>
-      ))}
-      {s.new > 0 && <p className="text-xs text-neutral-500">{n(s.new)} still waiting for a first call.</p>}
-    </div>
-  );
-}
-
-function BarList({ items, empty }: { items: Ranked[]; empty?: string }) {
-  if (items.length === 0) return empty ? <p className="text-sm text-neutral-500">{empty}</p> : null;
-  const max = Math.max(...items.map((i) => i.count));
-  return (
-    <ul className="space-y-1.5">
-      {items.map((i) => (
-        <li key={i.label} className="relative overflow-hidden rounded-md px-2 py-1.5 text-sm">
-          <span className="absolute inset-y-0 left-0 rounded-md bg-[#ff5e00]/10" style={{ width: `${(i.count / max) * 100}%` }} />
-          <span className="relative flex justify-between gap-3">
-            <span className="truncate">{i.label}</span>
-            <span className="shrink-0 font-medium tabular-nums">{n(i.count)}</span>
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function HourChart({ hours }: { hours: number[] }) {
-  const max = Math.max(1, ...hours);
-  const total = hours.reduce((a, b) => a + b, 0);
-  if (total === 0) return <p className="text-sm text-neutral-500">No registrations yet.</p>;
-  const best = hours.indexOf(Math.max(...hours));
-  return (
-    <div>
-      <div className="flex h-28 items-end gap-[2px]">
-        {hours.map((c, h) => (
-          <div
-            key={h}
-            className="flex-1 rounded-t-sm"
-            style={{ height: `${Math.max(c ? 6 : 2, (c / max) * 100)}%`, background: h === best ? "#ff5e00" : c ? "#fdba74" : "#f5f5f5" }}
-            title={`${hourName(h)}: ${c}`}
-          />
-        ))}
-      </div>
-      <div className="mt-1 flex justify-between text-[11px] text-neutral-400">
-        <span>12 AM</span>
-        <span>6 AM</span>
-        <span>12 PM</span>
-        <span>6 PM</span>
-        <span>11 PM</span>
-      </div>
-      <p className="mt-3 text-sm text-neutral-600">
-        Most registrations around <span className="font-semibold text-neutral-900">{hourName(best)}–{hourName((best + 1) % 24)}</span> ({pct(hours[best], total)}%).
-      </p>
-    </div>
+      {s.new > 0 && <p className="mt-3 text-xs text-neutral-400">{n(s.new)} still waiting for a first call.</p>}
+    </section>
   );
 }
 
@@ -644,49 +880,20 @@ function DeliveryHealth({ d }: { d: Dashboard["delivery"] }) {
     { label: "WhatsApp", ...d.whatsapp, href: "/whatsapp" },
   ];
   return (
-    <ul className="space-y-3">
-      {rows.map((r) => (
-        <li key={r.label} className="flex items-center justify-between gap-3 text-sm">
-          <Link href={r.href} className="font-medium hover:text-[#c74a00]">{r.label}</Link>
-          <span className="flex flex-wrap justify-end gap-1.5">
-            <Badge tone="green">{n(r.sent)} sent</Badge>
-            {r.pending > 0 && <Badge tone="amber">{n(r.pending)} waiting</Badge>}
-            {r.failed > 0 && <Badge tone="red">{n(r.failed)} failed</Badge>}
-          </span>
-        </li>
-      ))}
-      {d.whatsapp.skipped > 0 && <p className="text-xs text-neutral-500">{n(d.whatsapp.skipped)} WhatsApp messages skipped (number not on WhatsApp, or skipped by hand).</p>}
-    </ul>
-  );
-}
-
-function RecentList({ rows }: { rows: Recent[] }) {
-  return (
-    <Card title="Latest registrations" actions={<Link href="/enrolments" className="text-sm text-[#c74a00] hover:underline">View all</Link>}>
-      {rows.length === 0 ? (
-        <p className="text-sm text-neutral-500">No registrations in this period.</p>
-      ) : (
-        <ul className="divide-y divide-neutral-100">
-          {rows.map((e) => (
-            <li key={e.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{e.name}</p>
-                <p className="truncate text-neutral-500">
-                  {e.programme_title}
-                  {e.city ? ` · ${e.city}` : ""}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <Badge tone={PAY[e.pay].tone}>
-                  {PAY[e.pay].label}
-                  {e.pay === "paid" && e.amount ? ` · ${money(Number(e.amount), e.currency ?? "INR")}` : ""}
-                </Badge>
-                <span className="text-xs text-neutral-400">{ago(e.created_at)}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
+    <section className={SURFACE}>
+      <CardHead title="Messages sent" />
+      <ul className="mt-4 space-y-3">
+        {rows.map((r) => (
+          <li key={r.label} className="flex items-center justify-between gap-3 text-sm">
+            <Link href={r.href} className="font-medium hover:text-[#c74a00]">{r.label}</Link>
+            <span className="flex flex-wrap justify-end gap-1.5">
+              <Badge tone="green">{n(r.sent)} sent</Badge>
+              {r.pending > 0 && <Badge tone="amber">{n(r.pending)} waiting</Badge>}
+              {r.failed > 0 && <Badge tone="red">{n(r.failed)} failed</Badge>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

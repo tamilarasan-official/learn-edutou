@@ -37,12 +37,12 @@ export default function LoginPage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center p-4">
-      <form onSubmit={onSubmit} className="w-full max-w-sm space-y-5 rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm">
+      <form onSubmit={onSubmit} className="w-full max-w-sm space-y-5 rounded-3xl bg-white p-8 shadow-[0_12px_40px_rgba(16,24,40,0.08)]">
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.jpg" alt="" className="h-10 w-10 rounded-lg" />
+          <img src="/logo.jpg" alt="" className="h-10 w-10 rounded-xl" />
           <div>
-            <h1 className="text-lg font-bold">Edutou admin</h1>
+            <h1 className="text-xl font-bold tracking-tight">edutou admin</h1>
             <p className="text-sm text-neutral-500">Sign in to manage edutou.in</p>
           </div>
         </div>
