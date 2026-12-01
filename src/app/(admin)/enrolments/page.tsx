@@ -47,8 +47,11 @@ export default function EnrolmentsPage() {
   // or as an "admin-search" event when already on this page.
   useEffect(() => {
     const t = setTimeout(() => {
-      const v = new URLSearchParams(window.location.search).get("q");
+      const params = new URLSearchParams(window.location.search);
+      const v = params.get("q");
       if (v) setQ(v);
+      const p = params.get("programme");
+      if (p) setProgramme(p);
     }, 0);
     return () => clearTimeout(t);
   }, []);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, errorText, previewUrl } from "@/lib/api";
+import { api, errorText, previewUrl, SITE_URL } from "@/lib/api";
 import { useAdmin } from "@/components/AdminShell";
 import { Badge, cx, IconLink, Notice, Segmented, Spinner } from "@/components/ui";
 
@@ -18,6 +18,24 @@ interface ProgrammeMeta { id: string; status: string; title: string; type: strin
 interface ProgrammeRow extends Counts { key: string; title: string; programme: ProgrammeMeta | null }
 interface Delivery { sent: number; pending: number; failed: number }
 interface Recent { id: string; name: string; programme_title: string; city: string; status: string; amount: string | null; currency: string | null; created_at: string; pay: Pay }
+interface CalEvent {
+  id: string;
+  date: string;
+  slug: string;
+  title: string;
+  type: string;
+  kind: "free" | "paid";
+  price: { amount: number | null; currency: string; compareAt: number | null };
+  time: string;
+  duration: string;
+  mode: string;
+  language: string;
+  seats: number | null;
+  filled: number;
+  open: boolean;
+  reason: string | null;
+  stats: { total: number; paid: number; notPaid: number; free: number; revenue: number; last24h: number; last7d: number; lastAt: string | null; topSource: string | null; topCity: string | null };
+}
 interface Dashboard {
   range: Range;
   bucket: "hour" | "day" | "week";
@@ -37,7 +55,7 @@ interface Dashboard {
   hourly: number[];
   delivery: { confirmation: Delivery; team: Delivery; whatsapp: Delivery & { skipped: number } };
   recent: Recent[];
-  calendar: { month: string; days: { day: number; total: number; paid: number; revenue: number }[]; events: { date: string; slug: string; title: string; type: string }[] };
+  calendar: { month: string; days: { day: number; total: number; paid: number; revenue: number }[]; events: CalEvent[] };
   programmeOptions: { slug: string; title: string; status: string }[];
 }
 
@@ -447,7 +465,8 @@ function LineChart({ points, bucket }: { points: Point[]; bucket: Dashboard["buc
   );
 }
 
-/** Month calendar: programme start dates (violet), days with registrations (dot), today (outline). */
+/** Month calendar: programme start dates (violet = paid, green = free), days with registrations (dot), today (outline).
+ *  Click a date for the programme details and insights, or that day's registrations. */
 function Calendar({ d, month, setMonth }: { d: Dashboard; month: string; setMonth: (m: string) => void }) {
   const [y, m] = month.split("-").map(Number);
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -455,20 +474,34 @@ function Calendar({ d, month, setMonth }: { d: Dashboard; month: string; setMont
   const prevDays = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
   const today = istToday();
   const byDay = new Map(d.calendar.days.map((x) => [x.day, x]));
-  const events = new Map<number, string[]>();
+  const events = new Map<number, CalEvent[]>();
   for (const e of d.calendar.events) {
     const day = Number(e.date.slice(8, 10));
-    events.set(day, [...(events.get(day) ?? []), e.title]);
+    events.set(day, [...(events.get(day) ?? []), e]);
   }
   const trail = (7 - ((lead + days) % 7)) % 7;
+  const [open, setOpen] = useState<number | null>(null);
+
+  // Close the popup on Escape.
+  useEffect(() => {
+    if (open == null) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  const changeMonth = (by: number) => {
+    setOpen(null);
+    setMonth(shiftMonth(month, by));
+  };
 
   return (
-    <div>
+    <div className="relative">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1 rounded-full bg-[#f1f1f4] p-1">
-          <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month" className="grid h-7 w-7 place-items-center rounded-full text-neutral-500 hover:bg-white">‹</button>
+          <button type="button" onClick={() => changeMonth(-1)} aria-label="Previous month" className="grid h-7 w-7 place-items-center rounded-full text-neutral-500 hover:bg-white">‹</button>
           <span className="px-1 text-sm font-medium">{MONTHS_LONG[m - 1]} {y}</span>
-          <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month" className="grid h-7 w-7 place-items-center rounded-full text-neutral-500 hover:bg-white">›</button>
+          <button type="button" onClick={() => changeMonth(1)} aria-label="Next month" className="grid h-7 w-7 place-items-center rounded-full text-neutral-500 hover:bg-white">›</button>
         </div>
         <IconLink href="/programmes" label="Programmes">
           <Arrow />
@@ -485,22 +518,42 @@ function Calendar({ d, month, setMonth }: { d: Dashboard; month: string; setMont
           const day = i + 1;
           const stat = byDay.get(day);
           const ev = events.get(day);
+          const kind = ev ? (ev.every((e) => e.kind === "free") ? "free" : ev.every((e) => e.kind === "paid") ? "paid" : "mixed") : null;
           const isToday = month === today.month && day === today.day;
-          const tip = [ev?.join(", "), stat ? `${stat.total} registered · ${stat.paid} paid · ${inr(stat.revenue)}` : ""].filter(Boolean).join("\n");
+          const clickable = Boolean(ev || (stat && stat.total > 0));
+          const label = `${day} ${MONTHS_LONG[m - 1]}${ev ? `: ${ev.map((e) => `${e.title} (${e.kind})`).join(", ")}` : ""}${stat ? `, ${stat.total} registered` : ""}`;
           return (
-            <span
+            <button
               key={day}
-              title={tip || undefined}
+              type="button"
+              disabled={!clickable}
+              onClick={() => setOpen(open === day ? null : day)}
+              aria-label={label}
+              aria-expanded={clickable ? open === day : undefined}
+              title={label}
               className={cx(
-                "relative grid h-9 place-items-center rounded-xl text-[13px]",
-                ev ? "bg-gradient-to-b from-[#b7acff] to-[#8b7cf6] font-semibold text-white" : "bg-[#f6f6f9] text-neutral-600",
-                isToday && !ev && "font-semibold text-neutral-900 ring-2 ring-inset ring-[#ff5e00]",
-                isToday && ev && "ring-2 ring-[#ff5e00]",
+                "relative grid h-9 place-items-center overflow-hidden rounded-xl text-[13px] transition disabled:cursor-default",
+                kind === "paid" && "bg-gradient-to-b from-[#b7acff] to-[#8b7cf6] font-semibold text-white",
+                kind === "free" && "bg-gradient-to-b from-[#7ee2a8] to-[#22b864] font-semibold text-white",
+                kind === "mixed" && "bg-[linear-gradient(135deg,#8b7cf6_0_50%,#22b864_50%_100%)] font-semibold text-white",
+                !kind && "bg-[#f6f6f9] text-neutral-600",
+                !kind && clickable && "hover:bg-[#ececf2]",
+                kind && "hover:brightness-105",
+                isToday && !kind && "font-semibold text-neutral-900 ring-2 ring-inset ring-[#ff5e00]",
+                isToday && kind && "ring-2 ring-[#ff5e00]",
+                open === day && "ring-2 ring-neutral-900",
               )}
             >
-              {day}
-              {stat && stat.total > 0 && <i className={cx("absolute bottom-1 h-1 w-1 rounded-full", ev ? "bg-white" : "bg-[#ff5e00]")} />}
-            </span>
+              {/* FREE / PAID written faintly behind the date. */}
+              {kind && (
+                <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0.5 text-center text-[7.5px] font-extrabold uppercase tracking-[0.12em] text-white/75">
+                  {kind === "mixed" ? "Both" : kind}
+                </span>
+              )}
+              <span className={cx("relative", kind && "-translate-y-1")}>{day}</span>
+              {stat && stat.total > 0 && !kind && <i className="absolute bottom-1 h-1 w-1 rounded-full bg-[#ff5e00]" />}
+              {stat && stat.total > 0 && kind && <i className="absolute right-1 top-1 h-1 w-1 rounded-full bg-white" />}
+            </button>
           );
         })}
         {Array.from({ length: trail }, (_, i) => (
@@ -508,9 +561,136 @@ function Calendar({ d, month, setMonth }: { d: Dashboard; month: string; setMont
         ))}
       </div>
       <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-400">
-        <span className="flex items-center gap-1"><i className="h-2 w-2 rounded-sm bg-[#8b7cf6]" />Programme starts</span>
+        <span className="flex items-center gap-1"><i className="h-2 w-2 rounded-sm bg-[#8b7cf6]" />Paid programme</span>
+        <span className="flex items-center gap-1"><i className="h-2 w-2 rounded-sm bg-[#22b864]" />Free programme</span>
         <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-[#ff5e00]" />Registrations</span>
       </div>
+
+      {open != null && (
+        <>
+          <button type="button" aria-label="Close" className="fixed inset-0 z-30 cursor-default" onClick={() => setOpen(null)} />
+          <DayPopup
+            date={`${y}-${String(m).padStart(2, "0")}-${String(open).padStart(2, "0")}`}
+            events={events.get(open) ?? []}
+            stat={byDay.get(open) ?? null}
+            onClose={() => setOpen(null)}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Popup for a calendar date: each programme starting that day with insights, plus that day's registrations. */
+function DayPopup({ date, events, stat, onClose }: { date: string; events: CalEvent[]; stat: Dashboard["calendar"]["days"][number] | null; onClose: () => void }) {
+  const [y, m, d] = date.split("-").map(Number);
+  const weekday = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  const today = istToday();
+  const [ty, tm] = today.month.split("-").map(Number);
+  const daysAway = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, today.day)) / 86400e3);
+  const when = daysAway === 0 ? "Today" : daysAway === 1 ? "Tomorrow" : daysAway > 1 ? `In ${daysAway} days` : daysAway === -1 ? "Yesterday" : `${-daysAway} days ago`;
+
+  return (
+    <div
+      role="dialog"
+      aria-label={`${weekday}, ${d} ${MONTHS_LONG[m - 1]}`}
+      className="absolute inset-x-0 top-12 z-40 max-h-[520px] overflow-y-auto rounded-3xl bg-white p-4 shadow-[0_16px_50px_rgba(16,24,40,0.18)] ring-1 ring-neutral-100 lg:-left-16 lg:right-0"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-sm font-semibold">{weekday}, {d} {MONTHS_LONG[m - 1]} {y}</p>
+          <p className="text-xs text-neutral-400">{when}</p>
+        </div>
+        <button type="button" onClick={onClose} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-full bg-[#f1f1f4] text-neutral-500 hover:text-neutral-900">✕</button>
+      </div>
+
+      {events.map((e) => (
+        <EventInsights key={e.slug} e={e} daysAway={daysAway} />
+      ))}
+
+      {stat && stat.total > 0 && (
+        <div className="mt-3 rounded-2xl bg-[#f6f6f9] p-3 text-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Registrations on this day</p>
+          <p className="mt-1">
+            <b className="font-semibold">{n(stat.total)}</b> registered · <span className="text-[#6d5ee0]">{n(stat.paid)} paid</span> · {inr(stat.revenue)}
+          </p>
+        </div>
+      )}
+      {events.length === 0 && (!stat || stat.total === 0) && <p className="mt-3 text-sm text-neutral-400">Nothing on this day.</p>}
+    </div>
+  );
+}
+
+function EventInsights({ e, daysAway }: { e: CalEvent; daysAway: number }) {
+  const s = e.stats;
+  const started = s.paid + s.notPaid;
+  const left = e.seats != null ? Math.max(0, e.seats - e.filled) : null;
+  const price = e.kind === "paid" && e.price.amount != null ? `${e.price.currency === "INR" ? "₹" : `${e.price.currency} `}${e.price.amount.toLocaleString("en-IN")}` : "Free";
+  const insights: string[] = [];
+  if (s.total === 0) insights.push("No registrations yet. Share the enrol link to get the first ones.");
+  if (left != null && left > 0 && daysAway > 0) insights.push(`Needs about ${Math.ceil(left / daysAway)} a day to fill the ${n(left)} seats left.`);
+  if (left === 0) insights.push("All seats are taken.");
+  if (e.kind === "paid" && started > 0) insights.push(`${pct(s.paid, started)}% of people who started paying finished (${n(s.notPaid)} did not). Follow up with them on WhatsApp.`);
+  if (s.topSource) insights.push(`Most come from ${s.topSource.toLowerCase() === "direct" ? "direct visits" : s.topSource}${s.topCity ? `, mostly ${s.topCity}` : ""}.`);
+  if (s.last24h > 0) insights.push(`${n(s.last24h)} registered in the last 24 hours.`);
+  else if (s.total > 0 && daysAway > 0 && s.last7d === 0) insights.push("No new registrations this week: time for a reminder post.");
+  const siteUrl = SITE_URL;
+
+  return (
+    <div className="mt-3 rounded-2xl border border-neutral-100 p-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className={cx("rounded-md px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide text-white", e.kind === "paid" ? "bg-[#8b7cf6]" : "bg-[#22b864]")}>{e.kind}</span>
+        {e.type && <span className={cx("rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold", TYPE_TAG[e.type] ?? "bg-neutral-100 text-neutral-700")}>{e.type}</span>}
+        <Badge tone={e.open ? "green" : "red"}>{e.open ? "Registrations open" : "Closed"}</Badge>
+      </div>
+      <p className="mt-2 font-semibold leading-snug">{e.title}</p>
+      <p className="mt-0.5 text-xs text-neutral-500">
+        {[price + (e.price.compareAt ? ` (was ${e.price.compareAt.toLocaleString("en-IN")})` : ""), e.time, e.duration, e.mode, e.language].filter(Boolean).join(" · ")}
+      </p>
+
+      <div className="mt-3 grid grid-cols-3 gap-1.5">
+        <MiniStat label="Registered" value={n(s.total)} />
+        {e.kind === "paid" ? <MiniStat label="Paid" value={n(s.paid)} tint="violet" /> : <MiniStat label="Last 7 days" value={n(s.last7d)} />}
+        {e.kind === "paid" ? <MiniStat label="Revenue" value={inr(s.revenue)} tint="orange" /> : <MiniStat label="Last 24 h" value={n(s.last24h)} />}
+      </div>
+
+      {e.seats != null && (
+        <div className="mt-3">
+          <div className="flex justify-between text-xs text-neutral-500">
+            <span>Seats {n(e.filled)} / {n(e.seats)}</span>
+            <span>{n(left ?? 0)} left</span>
+          </div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#f1f1f4]">
+            <div className="h-full rounded-full" style={{ width: `${Math.min(100, pct(e.filled, e.seats))}%`, background: left === 0 ? "#ef4444" : pct(e.filled, e.seats) >= 80 ? "#f59e0b" : e.kind === "paid" ? VIOLET : "#22b864" }} />
+          </div>
+        </div>
+      )}
+
+      {insights.length > 0 && (
+        <ul className="mt-3 space-y-1 text-xs text-neutral-600">
+          {insights.slice(0, 4).map((t) => (
+            <li key={t} className="flex gap-1.5">
+              <span className="text-[#ff5e00]">•</span>
+              {t}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        <Link href={`/programmes/${e.id}`} className="rounded-full bg-gradient-to-b from-[#ff8a3d] to-[#ff5e00] px-3 py-1.5 text-xs font-medium text-white">Edit</Link>
+        <Link href={`/enrolments?programme=${encodeURIComponent(e.slug)}`} className="rounded-full border border-[#ff5e00] px-3 py-1.5 text-xs font-medium text-[#c74a00]">Registrations</Link>
+        <a href={`${siteUrl}/enroll?programme=${encodeURIComponent(e.slug)}`} target="_blank" rel="noreferrer" className="rounded-full bg-[#f1f1f4] px-3 py-1.5 text-xs font-medium text-neutral-700">Enrol link ↗</a>
+      </div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value, tint }: { label: string; value: string; tint?: "violet" | "orange" }) {
+  return (
+    <div className={cx("rounded-xl px-2.5 py-2", tint === "violet" ? "bg-[#f1edff]" : tint === "orange" ? "bg-[#fff0e6]" : "bg-[#f6f6f9]")}>
+      <p className="text-[10.5px] text-neutral-500">{label}</p>
+      <p className="truncate text-base font-semibold tabular-nums">{value}</p>
     </div>
   );
 }
