@@ -19,7 +19,7 @@ export function Button({
         "inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" ? "px-3 py-1.5 text-sm" : "px-5 py-2.5 text-sm",
         variant === "primary" && "bg-gradient-to-b from-[#ff8a3d] to-[#ff5e00] text-white shadow-sm shadow-orange-500/20 hover:from-[#ff7a26] hover:to-[#e65400]",
-        variant === "secondary" && "bg-[#f1f1f4] text-neutral-800 hover:bg-[#e8e8ee]",
+        variant === "secondary" && "border border-[#ff5e00] bg-white text-[#c74a00] hover:bg-orange-50",
         variant === "ghost" && "text-neutral-600 hover:bg-neutral-100",
         variant === "danger" && "text-red-600 hover:bg-red-50",
         className,

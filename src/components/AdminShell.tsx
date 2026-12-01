@@ -134,7 +134,6 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
   const inSettings = SETTINGS.some((s) => isActive(s.href));
   const name = user.full_name?.trim() || user.email.split("@")[0];
-  const initial = name.charAt(0).toUpperCase();
 
   const search = (e: FormEvent) => {
     e.preventDefault();
@@ -220,7 +219,8 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                   (menuOpen || inSettings) && "ring-2 ring-[#ff5e00]/25",
                 )}
               >
-                <span className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-b from-[#ff8a3d] to-[#ff5e00] font-semibold text-white">{initial}</span>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/logo.jpg" alt="" className="h-10 w-10 shrink-0 rounded-full bg-white object-cover ring-1 ring-neutral-100" />
                 <span className="hidden min-w-0 text-left sm:block">
                   <span className="block max-w-[160px] truncate text-[15px] font-semibold leading-tight">{name}</span>
                   <span className="block max-w-[160px] truncate text-xs text-neutral-400">{user.email}</span>
@@ -233,7 +233,8 @@ export default function AdminShell({ children }: { children: ReactNode }) {
               {menuOpen && (
                 <div role="menu" className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 rounded-3xl bg-white p-2 shadow-[0_12px_40px_rgba(16,24,40,0.14)]">
                   <div className="flex items-center gap-3 px-3 py-3 sm:hidden">
-                    <span className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-b from-[#ff8a3d] to-[#ff5e00] font-semibold text-white">{initial}</span>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/logo.jpg" alt="" className="h-9 w-9 shrink-0 rounded-full bg-white object-cover ring-1 ring-neutral-100" />
                     <span className="min-w-0">
                       <span className="block truncate font-semibold">{name}</span>
                       <span className="block truncate text-xs text-neutral-400">{user.email}</span>
