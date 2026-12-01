@@ -58,6 +58,7 @@ export interface ProgrammeData {
   };
   enrolment: { whatsappGroupUrl: string; emailNote: string };
   payment: { collectOnline: boolean; provider: string; productRef: string };
+  registration?: RegistrationSettings;
   schedule: { startDate: string; time: string; duration: string; mode: string; language: string; seats: number | null };
   image: Img;
   card: {
@@ -81,6 +82,58 @@ export interface ProgrammeData {
   };
 }
 
+export interface RegistrationSettings {
+  closed: boolean;
+  closedMessage: string;
+  autoCloseOnSeats: boolean;
+  autoCloseAtEnabled: boolean;
+  /** ISO date-time, e.g. 2026-12-12T18:00:00+05:30 */
+  closeAt: string;
+}
+
+export const DEFAULT_CLOSED_MESSAGE = "Registrations are closed. All slots are full.";
+
+export const emptyRegistration = (): RegistrationSettings => ({
+  closed: false,
+  closedMessage: "",
+  autoCloseOnSeats: false,
+  autoCloseAtEnabled: false,
+  closeAt: "",
+});
+
+/** Live state worked out by the API (seats taken, closed or open). */
+export interface RegistrationState {
+  open: boolean;
+  reason: "manual" | "seats" | "date" | null;
+  message: string;
+  filled: number | null;
+  seatsLeft: number | null;
+  seats: number | null;
+  closeAt: string | null;
+}
+
+export const CLOSED_REASON: Record<NonNullable<RegistrationState["reason"]>, string> = {
+  manual: "closed by you",
+  seats: "seats full",
+  date: "closing time passed",
+};
+
+/** ISO time -> value for <input type="datetime-local">, in India time. */
+export function isoToIstInput(iso: string): string {
+  const t = Date.parse(iso);
+  if (!iso || Number.isNaN(t)) return "";
+  return new Date(t + 330 * 60_000).toISOString().slice(0, 16);
+}
+
+/** <input type="datetime-local"> value, read as India time -> ISO with +05:30. */
+export const istInputToIso = (v: string): string => (v ? `${v}:00+05:30` : "");
+
+export function formatIst(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  return new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) + " IST";
+}
+
 export type ProgrammeStatus = "draft" | "published" | "hidden";
 
 export interface Programme {
@@ -92,6 +145,7 @@ export interface Programme {
   createdAt: string;
   updatedAt: string;
   data: ProgrammeData;
+  registration?: RegistrationState;
 }
 
 export interface Category {
@@ -183,6 +237,7 @@ export const emptyProgramme = (category = ""): ProgrammeData => ({
   pricing: { model: "free", amount: null, currency: "INR", showCompareAt: false, compareAtAmount: null, note: "" },
   enrolment: { whatsappGroupUrl: "", emailNote: "" },
   payment: { collectOnline: false, provider: "razorpay", productRef: "" },
+  registration: emptyRegistration(),
   schedule: { startDate: "", time: "", duration: "", mode: "", language: "", seats: null },
   image: { url: "", alt: "", focus: "" },
   card: { meta: [], summary: "", highlights: [], tools: [], details: { enabled: false, roles: [], projects: [], note: "" } },

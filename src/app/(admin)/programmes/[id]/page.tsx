@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, json, SITE_URL } from "@/lib/api";
-import { emptyProgramme, formatMoney, PROGRAMME_TYPES, priceLabel, type Category, type Programme, type ProgrammeData, type ProgrammeStatus } from "@/lib/types";
+import { CLOSED_REASON, DEFAULT_CLOSED_MESSAGE, emptyProgramme, emptyRegistration, formatIst, formatMoney, isoToIstInput, istInputToIso, PROGRAMME_TYPES, priceLabel, type Category, type Programme, type ProgrammeData, type ProgrammeStatus, type RegistrationState } from "@/lib/types";
 import { PageHeader } from "@/components/AdminShell";
 import BlockEditor from "@/components/BlockEditor";
 import { Badge, Button, Card, cx, Field, ImageInput, inputClass, Notice, NumberInput, ObjectList, Select, Spinner, StringList, Text, Toggle } from "@/components/ui";
@@ -36,6 +36,7 @@ export default function ProgrammeEditor() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [regState, setRegState] = useState<RegistrationState | null>(null);
   // Confirmation carried over from creating a programme (see save()).
   const flash = useSearchParams().get("notice") ?? "";
 
@@ -53,6 +54,7 @@ export default function ProgrammeEditor() {
           : { slug: "", status: "draft", sortOrder: 100, data: emptyProgramme(c.data[0]?.id ?? "") };
         setDraft(initial);
         setSaved(JSON.stringify(initial));
+        setRegState(p?.data.registration ?? null);
       })
       .catch((e) => setError(errorText(e)));
   }, [id, isNew]);
@@ -79,6 +81,8 @@ export default function ProgrammeEditor() {
   const setData = (patch: Partial<ProgrammeData>) => setDraft({ ...draft, data: { ...d, ...patch } });
   const setCard = (patch: Partial<ProgrammeData["card"]>) => setData({ card: { ...d.card, ...patch } });
   const setPage = (patch: Partial<ProgrammeData["page"]>) => setData({ page: { ...d.page, ...patch } });
+  const reg = d.registration ?? emptyRegistration();
+  const setReg = (patch: Partial<typeof reg>) => setData({ registration: { ...reg, ...patch } });
 
   const save = async (status?: ProgrammeStatus) => {
     setBusy(true);
@@ -94,6 +98,7 @@ export default function ProgrammeEditor() {
       const next: Draft = { slug: p.slug, status: p.status, sortOrder: p.sortOrder, data: p.data };
       setDraft(next);
       setSaved(JSON.stringify(next));
+      setRegState(p.registration ?? null);
       const message = next.status === "published" ? "Saved and live on the website." : `Saved as ${next.status}. It is not visible on the website.`;
       // A new programme moves to its own address; carry the confirmation across the reload.
       // (The page may or may not remount on that navigation; covering both.)
@@ -118,6 +123,7 @@ export default function ProgrammeEditor() {
             <Badge tone={draft.status === "published" ? "green" : draft.status === "draft" ? "amber" : "neutral"}>{draft.status}</Badge>
             <Badge tone="brand">{d.type}</Badge>
             {price && <Badge tone={d.pricing.model === "free" ? "green" : "blue"}>{price}</Badge>}
+            {regState && (regState.open ? <Badge tone="green">Registrations open</Badge> : <Badge tone="red">Registrations closed</Badge>)}
             {dirty && <span className="text-amber-700">Unsaved changes</span>}
           </span>
         }
@@ -334,6 +340,60 @@ export default function ProgrammeEditor() {
               <span className="text-neutral-500">Preview: </span>
               <PricePreview pricing={d.pricing} />
             </div>
+          </Card>
+          <Card title="Registrations" description="Close registrations by hand, or let them close on their own.">
+            {regState && (
+              <div className={cx("rounded-lg p-3 text-sm", regState.open ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800")}>
+                {regState.open ? "Open: people can enrol now." : `Closed (${regState.reason ? CLOSED_REASON[regState.reason] : "closed"}): the website shows the closed message.`}
+                {regState.seats != null && <> · Seats: {regState.filled} / {regState.seats} filled</>}
+                {dirty && <span className="block text-xs opacity-80">Save to update this.</span>}
+              </div>
+            )}
+            <Toggle
+              label="Registrations closed"
+              hint="On: the website shows “Registrations closed” and the enrol form is not offered for this programme."
+              checked={reg.closed}
+              onChange={(closed) => setReg({ closed })}
+            />
+            <Toggle
+              label="Auto-close when seats are full"
+              hint="Uses the Seats number from Basics → Schedule. Also shows “Only X seats left” on the website when 10 or fewer remain."
+              checked={reg.autoCloseOnSeats}
+              onChange={(autoCloseOnSeats) => setReg({ autoCloseOnSeats })}
+            />
+            {reg.autoCloseOnSeats && (
+              <NumberInput
+                label="Seats"
+                hint="Same as Basics → Schedule → Seats. Paid online enrolments count once paid; an unfinished payment holds a seat for 30 minutes."
+                value={d.schedule.seats}
+                onChange={(seats) => setData({ schedule: { ...d.schedule, seats } })}
+              />
+            )}
+            {reg.autoCloseOnSeats && !d.schedule.seats && <Notice tone="error">Enter the number of seats, or auto-close by seats does nothing.</Notice>}
+            <Toggle
+              label="Auto-close at a date and time"
+              hint="Registrations close on their own at this moment (India time)."
+              checked={reg.autoCloseAtEnabled}
+              onChange={(autoCloseAtEnabled) => setReg({ autoCloseAtEnabled })}
+            />
+            {reg.autoCloseAtEnabled && (
+              <Field label="Close at (IST)" hint={reg.closeAt ? `Closes ${formatIst(reg.closeAt)}` : "Choose the date and time."}>
+                <input
+                  type="datetime-local"
+                  className={inputClass}
+                  value={isoToIstInput(reg.closeAt)}
+                  onChange={(e) => setReg({ closeAt: istInputToIso(e.target.value) })}
+                />
+              </Field>
+            )}
+            <Text
+              label="Message when closed"
+              multiline
+              placeholder={DEFAULT_CLOSED_MESSAGE}
+              hint="Shown on the website while registrations are closed. Leave empty for the default."
+              value={reg.closedMessage}
+              onChange={(closedMessage) => setReg({ closedMessage })}
+            />
           </Card>
           <Card title="After enrolling" description="Sent in the confirmation email to everyone who enrols for this programme." className="lg:col-span-2">
             <Text

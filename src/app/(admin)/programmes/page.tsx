@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, json, previewUrl, SITE_URL } from "@/lib/api";
-import { priceLabel, type Category, type Programme, type ProgrammeStatus } from "@/lib/types";
+import { CLOSED_REASON, priceLabel, type Category, type Programme, type ProgrammeStatus } from "@/lib/types";
 import { PageHeader } from "@/components/AdminShell";
 import { Badge, Button, inputClass, Notice, Spinner } from "@/components/ui";
 
@@ -41,6 +41,15 @@ export default function ProgrammesPage() {
   const setStatus = async (p: Programme, status: ProgrammeStatus) => {
     try {
       await api(`/api/cms/admin/programmes/${p.id}/status`, json("PATCH", { status }));
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const setRegistration = async (p: Programme, closed: boolean) => {
+    try {
+      await api(`/api/cms/admin/programmes/${p.id}/registration`, json("PATCH", { closed }));
       await load();
     } catch (e) {
       setError(errorText(e));
@@ -99,6 +108,8 @@ export default function ProgrammesPage() {
         <div className="space-y-3">
           {shown.map((p) => {
             const price = priceLabel(p.data.pricing);
+            const reg = p.registration;
+            const manuallyClosed = !!p.data.registration?.closed;
             const liveUrl = `${SITE_URL}/programmes/${p.data.category}${p.data.page.enabled ? `/${p.slug}` : ""}`;
             return (
               <article key={p.id} className="flex flex-col gap-4 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
@@ -113,6 +124,12 @@ export default function ProgrammesPage() {
                     {price && <Badge tone={p.data.pricing.model === "free" ? "green" : "blue"}>{price}</Badge>}
                     <Badge>{catTitle(p.data.category)}</Badge>
                     {p.data.page.enabled && <Badge>Full page</Badge>}
+                    {reg &&
+                      (reg.open ? (
+                        <Badge tone="green">Registrations open{reg.seatsLeft != null ? ` · ${reg.filled}/${reg.seats} seats` : ""}</Badge>
+                      ) : (
+                        <Badge tone="red">Registrations closed{reg.reason ? ` · ${CLOSED_REASON[reg.reason]}` : ""}</Badge>
+                      ))}
                   </div>
                   <Link href={`/programmes/${p.id}`} className="mt-1.5 block truncate font-semibold hover:text-[#c74a00]">{p.data.title}</Link>
                   <p className="truncate text-xs text-neutral-500">/{p.slug} · order {p.sortOrder} · updated {new Date(p.updatedAt).toLocaleString()}</p>
@@ -126,6 +143,11 @@ export default function ProgrammesPage() {
                     </>
                   ) : (
                     <Button size="sm" onClick={() => setStatus(p, "published")}>Publish</Button>
+                  )}
+                  {manuallyClosed ? (
+                    <Button variant="secondary" size="sm" onClick={() => setRegistration(p, false)}>Reopen registration</Button>
+                  ) : (
+                    <Button variant="ghost" size="sm" onClick={() => setRegistration(p, true)}>Close registration</Button>
                   )}
                   <Button variant="ghost" size="sm" onClick={() => duplicate(p)}>Duplicate</Button>
                   <Button variant="danger" size="sm" onClick={() => remove(p)}>Delete</Button>
