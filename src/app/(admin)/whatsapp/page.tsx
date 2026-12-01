@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, json } from "@/lib/api";
 import { PageHeader } from "@/components/AdminShell";
-import { Badge, Button, Card, cx, inputClass, Notice, NumberInput, Spinner, Toggle } from "@/components/ui";
+import { Badge, Button, Card, cx, inputClass, Notice, NumberInput, Spinner, StringList, Toggle } from "@/components/ui";
 
 type ConnState = "off" | "standby" | "disconnected" | "connecting" | "qr" | "connected" | "logged_out";
 interface Status {
@@ -33,6 +33,7 @@ interface WaSettings {
   startHour: number;
   endHour: number;
   templates: string[];
+  alertEmails: string[];
 }
 type QStatus = "pending" | "sending" | "sent" | "failed" | "skipped" | "not_on_whatsapp";
 interface QRow {
@@ -146,7 +147,7 @@ export default function WhatsAppPage() {
     act(
       "save",
       async () => {
-        const r = await api<{ data: WaSettings }>("/api/cms/admin/settings/whatsapp", json("PUT", { ...settings, templates: settings.templates.map((t) => t.trim()).filter(Boolean) }));
+        const r = await api<{ data: WaSettings }>("/api/cms/admin/settings/whatsapp", json("PUT", { ...settings, templates: settings.templates.map((t) => t.trim()).filter(Boolean), alertEmails: (settings.alertEmails ?? []).map((e) => e.trim()).filter(Boolean) }));
         setSettings(r.data);
         setSaved(JSON.stringify(r.data));
       },
@@ -297,6 +298,21 @@ export default function WhatsAppPage() {
           <Button variant="secondary" size="sm" disabled={settings.templates.length >= 10} onClick={() => set({ templates: [...settings.templates, ""] })}>+ Add version</Button>
         </Card>
       </div>
+
+      {/* ---------- Disconnect alerts ---------- */}
+      <Card
+        title="Alert emails"
+        description="Emailed if WhatsApp disconnects (logged out, stopped, or still reconnecting after 5 minutes), and again when it is back. At most one alert every 30 minutes. Leave empty for no alerts."
+        className="mb-6"
+        actions={<Button size="sm" disabled={!dirty || !!busy} onClick={saveSettings}>Save</Button>}
+      >
+        <StringList
+          items={settings.alertEmails ?? []}
+          onChange={(alertEmails) => set({ alertEmails })}
+          addLabel="Add email"
+          placeholder="name@edutou.in"
+        />
+      </Card>
 
       {/* ---------- Queue ---------- */}
       <Card title="Queue">
