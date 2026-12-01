@@ -19,3 +19,135 @@ body {
   color: var(--foreground);
   font-family: var(--font-jakarta), system-ui, sans-serif;
 }
+
+/* ===========================================================================
+   Dark theme ("classic"): deep charcoal surfaces, soft borders, orange glow.
+   Light is the default; <html class="dark"> switches. The admin's pages use
+   light Tailwind colours, so each one is remapped here once for every page.
+   These rules are unlayered, so they win over Tailwind's utilities; hover
+   and focus colours are restated below so they still work in dark.
+   =========================================================================== */
+html.dark {
+  color-scheme: dark;
+  --background: #0b0b0e;
+  --foreground: #ececf1;
+}
+html.dark body {
+  background:
+    radial-gradient(1100px 520px at 50% -180px, rgba(255, 94, 0, 0.09), transparent 70%),
+    radial-gradient(900px 500px at 100% 0%, rgba(139, 124, 246, 0.06), transparent 70%),
+    var(--background);
+  background-attachment: fixed;
+}
+
+/* Surfaces */
+.dark [class~="bg-white"] { background-color: #15151a; }
+.dark [class~="bg-[#f1f1f4]"] { background-color: #1f1f26; }
+.dark [class~="bg-[#f6f6f9]"], .dark [class~="bg-[#f7f7f9]"], .dark [class~="bg-[#fafafc]"],
+.dark [class~="bg-[#f4f4f7]"], .dark [class~="bg-neutral-50"], .dark [class~="bg-neutral-100"] { background-color: #1b1b21; }
+.dark [class~="bg-[#e8e8ee]"], .dark [class~="bg-[#ececf2]"] { background-color: #26262e; }
+.dark [class~="bg-neutral-300"], .dark [class~="bg-[#d8d8e0]"], .dark [class~="bg-[#cfcfd8]"] { background-color: #3a3a44; }
+.dark [class~="bg-[#26272d]"] { background-color: #2c2c35; }
+.dark [class~="bg-neutral-900"] { background-color: #ececf1; color: #111114; }
+.dark [class*="repeating-linear-gradient(135deg,#f4f4f7"] {
+  background-image: repeating-linear-gradient(135deg, #1d1d24 0 6px, #2a2a33 6px 7px);
+}
+/* Cards: a hairline edge instead of a shadow */
+.dark [class~="shadow-[0_1px_2px_rgba(16,24,40,0.04)]"] { box-shadow: 0 0 0 1px #24242c, 0 10px 30px -18px rgba(0, 0, 0, 0.8); }
+.dark [class*="shadow-[0_12px_40px"], .dark [class*="shadow-[0_16px_50px"] { box-shadow: 0 0 0 1px #2a2a33, 0 24px 60px rgba(0, 0, 0, 0.6); }
+.dark [class~="shadow-[inset_0_0_0_1px_#e6e6ec]"] { box-shadow: inset 0 0 0 1px #34343e; }
+
+/* Text */
+.dark [class~="text-neutral-900"], .dark [class~="text-neutral-800"] { color: #ececf1; }
+.dark [class~="text-neutral-700"] { color: #d2d2da; }
+.dark [class~="text-neutral-600"] { color: #b2b2bd; }
+.dark [class~="text-neutral-500"] { color: #9696a2; }
+.dark [class~="text-neutral-400"] { color: #777783; }
+.dark [class~="text-neutral-300"] { color: #4e4e58; }
+.dark [class~="text-[#c74a00]"] { color: #ff8a3d; }
+.dark [class~="text-[#6d5ee0]"] { color: #a99bff; }
+.dark [class~="text-[#0f5a32]"] { color: #6ee7a0; }
+.dark [class~="text-[#1c1640]"], .dark [class~="text-[#3b1600]"], .dark [class~="text-[#05364a]"] { color: #101014; }
+
+/* Borders, dividers, rings */
+.dark [class~="border-neutral-100"], .dark [class~="border-neutral-200"] { border-color: #2a2a32; }
+.dark [class~="border-neutral-300"] { border-color: #383842; }
+.dark [class~="border-orange-200"] { border-color: rgba(255, 94, 0, 0.35); }
+.dark [class~="divide-neutral-100"] > * { border-color: #24242c; }
+.dark [class~="ring-neutral-100"], .dark [class~="ring-neutral-200"] { --tw-ring-color: #2a2a32; }
+.dark [class~="ring-neutral-300"] { --tw-ring-color: #383842; }
+.dark [class~="ring-neutral-900"] { --tw-ring-color: #ececf1; }
+.dark [class~="ring-white"] { --tw-ring-color: #15151a; }
+.dark [class~="ring-[#eee9ff]"] { --tw-ring-color: #2e2852; }
+.dark [class~="ring-[#ffe5d4]"] { --tw-ring-color: #3d2719; }
+
+/* Tinted gradient tiles */
+.dark [class~="from-[#f1edff]"], .dark [class~="from-[#ede8ff]"] { --tw-gradient-from: #241f42; }
+.dark [class~="from-[#fff0e6]"] { --tw-gradient-from: #2e1d12; }
+.dark [class~="from-[#e8f8ff]"] { --tw-gradient-from: #0f2630; }
+.dark [class~="from-[#ffecec]"] { --tw-gradient-from: #2f1717; }
+.dark [class~="from-[#f6f6f9]"] { --tw-gradient-from: #1d1d24; }
+.dark [class~="to-white"] { --tw-gradient-to: #15151a; }
+.dark [class~="to-[#f8f6ff]"] { --tw-gradient-to: #1c1a2c; }
+
+/* Tinted backgrounds and status colours */
+.dark [class~="bg-[#f1edff]"] { background-color: #241f42; }
+.dark [class~="bg-[#fff0e6]"] { background-color: #2e1d12; }
+.dark [class~="bg-[#ffe3d1]"] { background-color: #4a2a14; }
+.dark [class~="bg-[#d9f7e6]"] { background-color: #12301f; }
+.dark [class~="bg-green-50"], .dark [class~="bg-green-100"], .dark [class~="bg-emerald-100"] { background-color: rgba(34, 197, 94, 0.14); }
+.dark [class~="text-green-700"], .dark [class~="text-green-800"], .dark [class~="text-emerald-800"] { color: #6ee7a0; }
+.dark [class~="bg-amber-100"] { background-color: rgba(245, 158, 11, 0.15); }
+.dark [class~="text-amber-700"], .dark [class~="text-amber-800"] { color: #fcd34d; }
+.dark [class~="bg-red-50"], .dark [class~="bg-red-100"] { background-color: rgba(239, 68, 68, 0.15); }
+.dark [class~="text-red-700"], .dark [class~="text-red-800"] { color: #fca5a5; }
+.dark [class~="text-red-600"], .dark [class~="text-red-500"] { color: #f87171; }
+.dark [class~="bg-blue-50"], .dark [class~="bg-blue-100"] { background-color: rgba(59, 130, 246, 0.15); }
+.dark [class~="text-blue-800"] { color: #93c5fd; }
+.dark [class~="bg-orange-50"], .dark [class~="bg-orange-100"] { background-color: rgba(255, 94, 0, 0.13); }
+/* Unread rows: a faint warm tint, not a brown list */
+.dark [class~="bg-orange-50/60"] { background-color: rgba(255, 94, 0, 0.055); }
+.dark [class~="text-orange-800"] { color: #fdba74; }
+.dark [class~="bg-violet-100"] { background-color: rgba(139, 124, 246, 0.18); }
+.dark [class~="text-violet-800"] { color: #c4b5fd; }
+.dark [class~="bg-sky-100"] { background-color: rgba(14, 165, 233, 0.15); }
+.dark [class~="text-sky-800"] { color: #7dd3fc; }
+.dark [class~="bg-rose-100"] { background-color: rgba(244, 63, 94, 0.15); }
+.dark [class~="text-rose-800"] { color: #fda4af; }
+
+/* Hover and focus states (restated so they win over the remaps above) */
+.dark [class~="hover:bg-white"]:hover { background-color: #23232b; }
+.dark [class~="hover:bg-neutral-50"]:hover, .dark [class~="hover:bg-neutral-100"]:hover,
+.dark [class~="hover:bg-[#f6f6f9]"]:hover { background-color: #202027; }
+.dark [class~="hover:bg-[#e8e8ee]"]:hover, .dark [class~="hover:bg-[#ececf2]"]:hover { background-color: #2c2c35; }
+.dark [class~="hover:bg-orange-50"]:hover { background-color: rgba(255, 94, 0, 0.16); }
+.dark [class~="hover:bg-red-50"]:hover { background-color: rgba(239, 68, 68, 0.16); }
+.dark [class~="hover:text-neutral-900"]:hover, .dark [class~="hover:text-neutral-800"]:hover { color: #ffffff; }
+.dark [class~="hover:text-[#c74a00]"]:hover { color: #ffa366; }
+.dark [class~="hover:border-[#ff5e00]"]:hover, .dark [class~="focus:border-[#ff5e00]"]:focus { border-color: #ff5e00; }
+.dark [class~="focus:bg-white"]:focus { background-color: #1b1b21; }
+.dark [class~="placeholder:text-neutral-400"]::placeholder { color: #66666f; }
+
+/* Charts drawn in SVG */
+.dark svg line[stroke="#f1f1f4"], .dark svg circle[stroke="#f4f4f7"] { stroke: #26262e; }
+.dark svg line[stroke="#26272d"] { stroke: #8a8a96; }
+.dark svg text[fill="#17181c"] { fill: #ececf1; }
+.dark svg circle[fill="#fff"] { fill: #15151a; }
+
+/* Logo tiles read better with a soft edge in dark */
+.dark img[src="/logo.jpg"] { box-shadow: 0 0 0 1px #2a2a32; }
+
+/* ---- Theme switch animation -----------------------------------------------
+   A circle of the new theme grows from the button (or the dark theme
+   shrinks back into it), using the View Transitions API. The default
+   cross-fade is turned off; ThemeToggle drives the clip-path. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+/* Browsers without View Transitions get a short colour fade instead. */
+html.theme-fade,
+html.theme-fade * {
+  transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease, box-shadow 0.35s ease !important;
+}

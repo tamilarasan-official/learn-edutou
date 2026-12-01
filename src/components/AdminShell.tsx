@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, json, SITE_URL } from "@/lib/api";
 import type { User } from "@/lib/types";
+import ThemeToggle from "./ThemeToggle";
 import { cx, Spinner } from "./ui";
 
 interface AdminContext {
@@ -181,6 +182,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
           <div className="order-3 w-full lg:order-none lg:w-auto">{tabs}</div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <ThemeToggle />
             {searchOpen ? (
               <form onSubmit={search} className="flex items-center gap-2 rounded-full bg-white py-1.5 pl-4 pr-1.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
                 <input

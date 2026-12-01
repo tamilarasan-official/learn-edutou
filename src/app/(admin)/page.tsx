@@ -394,7 +394,11 @@ function LineChart({ points, bucket }: { points: Point[]; bucket: Dashboard["buc
   return (
     <div className="relative mt-4">
       {cur && (
-        <div className="pointer-events-none absolute top-0 z-10 flex -translate-x-1/2 gap-1.5 whitespace-nowrap" style={{ left: `${Math.min(80, Math.max(20, (xs(at) / W) * 100))}%` }}>
+        <div
+          className="pointer-events-none absolute top-0 z-10 flex gap-1.5 whitespace-nowrap"
+          // Anchored at the point but shifted by the same share of its own width, so it never leaves the chart.
+          style={{ left: `${(xs(at) / W) * 100}%`, transform: `translateX(-${(xs(at) / W) * 100}%)` }}
+        >
           <span className="flex items-center gap-1.5 rounded-full bg-[#26272d] px-3 py-1 text-xs text-white">
             <i className="h-1.5 w-1.5 rounded-full" style={{ background: VIOLET }} />
             {n(cur.total)} registered
