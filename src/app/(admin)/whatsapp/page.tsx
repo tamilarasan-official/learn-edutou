@@ -5,10 +5,18 @@ import { api, errorText, json } from "@/lib/api";
 import { PageHeader } from "@/components/AdminShell";
 import { Badge, Button, Card, cx, inputClass, Notice, NumberInput, Spinner, Toggle } from "@/components/ui";
 
-type ConnState = "off" | "disconnected" | "connecting" | "qr" | "connected" | "logged_out";
+type ConnState = "off" | "standby" | "disconnected" | "connecting" | "qr" | "connected" | "logged_out";
 interface Status {
   enabledOnServer: boolean;
-  connection: { state: ConnState; qrDataUrl: string | null; me: string | null; lastError: string | null; since: string };
+  connection: {
+    state: ConnState;
+    qrDataUrl: string | null;
+    me: string | null;
+    lastError: string | null;
+    since: string;
+    attempts?: number;
+    nextRetryAt?: string | null;
+  };
   stats: { pending: number; sent: number; failed: number; not_on_whatsapp: number; skipped: number; sent_24h: number };
   backfillCount: number;
 }
@@ -58,6 +66,7 @@ const Q_TONE: Record<QStatus, "amber" | "green" | "red" | "neutral" | "blue"> = 
 };
 const STATE_LABEL: Record<ConnState, [string, "green" | "amber" | "red" | "neutral" | "blue"]> = {
   off: ["Off", "neutral"],
+  standby: ["Standby", "neutral"],
   disconnected: ["Not connected", "amber"],
   connecting: ["Connecting…", "blue"],
   qr: ["Scan the QR code", "blue"],
@@ -181,13 +190,40 @@ export default function WhatsAppPage() {
               </ol>
             </div>
           ) : c.state === "connecting" ? (
-            <Spinner label="Connecting to WhatsApp…" />
+            <>
+              <Spinner label="Connecting to WhatsApp…" />
+              {(c.lastError || (c.attempts ?? 0) > 1) && (
+                <Notice tone="error">
+                  {c.lastError ?? "Still trying to connect."}
+                  {(c.attempts ?? 0) > 1 && <> · attempt {c.attempts}</>}
+                  {c.nextRetryAt && <> · next try {new Date(c.nextRetryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</>}
+                </Notice>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => act("connect", () => api("/api/cms/admin/whatsapp/connect", json("POST", { force: true })))}>
+                  Reconnect now
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={!!busy}
+                  onClick={() =>
+                    window.confirm("Reset the WhatsApp link and scan a new QR code? Use this if reconnecting keeps failing. Queued messages are kept.") &&
+                    act("logout", () => api("/api/cms/admin/whatsapp/logout", json("POST")), "Link reset. Click Connect WhatsApp to scan a new QR code.")
+                  }
+                >
+                  Reset &amp; scan again
+                </Button>
+              </div>
+            </>
+          ) : c.state === "standby" ? (
+            <Notice>{c.lastError ?? "Another server instance is handling WhatsApp."} Make sure the API runs as a single instance in Dokploy.</Notice>
           ) : (
             <>
               {c.lastError && <Notice tone="error">{c.lastError}</Notice>}
               <p className="text-sm text-neutral-600">Link your number once by scanning a QR code with WhatsApp. It stays linked across redeploys.</p>
-              <Button disabled={!!busy} onClick={() => act("connect", () => api("/api/cms/admin/whatsapp/connect", json("POST")))}>
-                {busy === "connect" ? "Starting…" : "Connect WhatsApp"}
+              <Button disabled={!!busy} onClick={() => act("connect", () => api("/api/cms/admin/whatsapp/connect", json("POST", { force: true })))}>
+                {busy === "connect" ? "Starting…" : c.state === "disconnected" && c.lastError ? "Reconnect" : "Connect WhatsApp"}
               </Button>
             </>
           )}
