@@ -27,6 +27,7 @@ const TABS = [
   { href: "/enrolments", label: "Registrations", badge: true },
   { href: "/payments", label: "Payments" },
   { href: "/programmes", label: "Programmes" },
+  { href: "/certificates", label: "Certificates" },
 ];
 
 /** Settings pages: reached from the profile menu, with their own tabs. */

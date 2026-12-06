@@ -86,6 +86,7 @@ html.dark body {
 .dark [class~="from-[#fff0e6]"] { --tw-gradient-from: #2e1d12; }
 .dark [class~="from-[#e8f8ff]"] { --tw-gradient-from: #0f2630; }
 .dark [class~="from-[#ffecec]"] { --tw-gradient-from: #2f1717; }
+.dark [class~="from-[#e9f9ef]"] { --tw-gradient-from: #13281b; }
 .dark [class~="from-[#f6f6f9]"] { --tw-gradient-from: #1d1d24; }
 .dark [class~="to-white"] { --tw-gradient-to: #15151a; }
 .dark [class~="to-[#f8f6ff]"] { --tw-gradient-to: #1c1a2c; }
