@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorText } from "@/lib/api";
+import { api, errorText, json } from "@/lib/api";
 import { formatMoney, type Enrolment, type PaymentStatus } from "@/lib/types";
 import { PageHeader } from "@/components/AdminShell";
-import { Badge, cx, inputClass, Notice, Segmented, Spinner } from "@/components/ui";
+import { Badge, Button, cx, inputClass, Notice, Segmented, Spinner } from "@/components/ui";
 
 interface PayStatus {
   configured: boolean;
@@ -15,6 +15,7 @@ interface PayStatus {
   webhookUrl: string;
   totals: { currency: string; paid: number; amount: string }[];
 }
+interface ReconcileResult { checked: number; nowPaid: number; stillUnpaid: number; fixed: { name: string; programme: string }[]; errorCount: number; errors: string[] }
 interface Counts { total: number; paid: number; inCheckout: number; unpaid: number; failed: number; refunded: number; free: number; revenue: number }
 interface Summary { totals: Counts; previous: Counts | null; today: Counts; currencies: { currency: string; paid: number; amount: number }[] }
 
@@ -58,6 +59,8 @@ export default function PaymentsPage() {
   const [rows, setRows] = useState<Enrolment[] | null>(null);
   const [shown, setShown] = useState(50);
   const [error, setError] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const [syncResult, setSyncResult] = useState<ReconcileResult | null>(null);
 
   useEffect(() => {
     api<{ data: PayStatus }>("/api/cms/admin/payments/status")
@@ -87,6 +90,24 @@ export default function PaymentsPage() {
     return () => clearTimeout(t);
   }, [load, q]);
 
+  const sync = async () => {
+    setSyncing(true);
+    setError("");
+    setSyncResult(null);
+    try {
+      const r = await api<{ data: ReconcileResult }>("/api/cms/admin/payments/reconcile", json("POST"));
+      setSyncResult(r.data);
+      // Refresh the tiles, the Razorpay card and the table so fixed rows show as paid.
+      load();
+      api<{ data: Summary }>(`/api/cms/admin/dashboard?range=${range}`).then((x) => setSummary(x.data)).catch(() => {});
+      api<{ data: PayStatus }>("/api/cms/admin/payments/status").then((x) => setStatus(x.data)).catch(() => {});
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const t = summary?.totals;
   const started = t ? t.paid + t.inCheckout + t.unpaid + t.failed + t.refunded : 0;
   const revenue = summary?.currencies.find((c) => c.currency === "INR")?.amount ?? 0;
@@ -94,10 +115,42 @@ export default function PaymentsPage() {
 
   return (
     <>
-      <PageHeader title="Payments" description="Online payments through Razorpay. Amounts are what people paid; Razorpay's fee is deducted at settlement." />
+      <PageHeader
+        title="Payments"
+        description="Online payments through Razorpay. Amounts are what people paid; Razorpay's fee is deducted at settlement."
+        actions={
+          status?.configured ? (
+            <Button variant="secondary" onClick={sync} disabled={syncing} title="Check Razorpay for payments that didn't sync, and mark those registrations paid">
+              {syncing ? "Syncing…" : "Sync with Razorpay"}
+            </Button>
+          ) : undefined
+        }
+      />
       {error && (
         <div className="mb-4">
           <Notice tone="error">{error}</Notice>
+        </div>
+      )}
+      {syncResult && (
+        <div className="mb-4">
+          <Notice tone={syncResult.nowPaid ? "success" : syncResult.errorCount && !syncResult.stillUnpaid ? "error" : "info"}>
+            {syncResult.nowPaid > 0 ? (
+              <>
+                {n(syncResult.nowPaid)} registration{syncResult.nowPaid === 1 ? " was" : "s were"} paid at Razorpay and{" "}
+                {syncResult.nowPaid === 1 ? "is" : "are"} now marked paid
+                {syncResult.fixed.length ? ` — ${syncResult.fixed.slice(0, 6).map((f) => f.name).join(", ")}${syncResult.fixed.length > 6 ? "…" : ""}` : ""}. Their
+                confirmation email and WhatsApp have been sent.
+                {syncResult.errorCount ? ` ${n(syncResult.errorCount)} order${syncResult.errorCount === 1 ? "" : "s"} could not be checked — run it again in a moment.` : ""}
+              </>
+            ) : syncResult.errorCount && !syncResult.stillUnpaid ? (
+              `Could not reach Razorpay for ${n(syncResult.errorCount)} order${syncResult.errorCount === 1 ? "" : "s"}. Check the Razorpay keys in the backend and try again.`
+            ) : (
+              <>
+                Checked {n(syncResult.checked)} unpaid registration{syncResult.checked === 1 ? "" : "s"}. None had a captured payment at Razorpay, so nothing changed.
+                {syncResult.errorCount ? ` ${n(syncResult.errorCount)} could not be checked — try again in a moment.` : ""}
+              </>
+            )}
+          </Notice>
         </div>
       )}
 
