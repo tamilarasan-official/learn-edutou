@@ -15,6 +15,7 @@ export default function EnrolFormSettings() {
   const [pay, setPay] = useState<PaymentsStatus | null>(null);
   const [testTo, setTestTo] = useState(user.email);
   const [testing, setTesting] = useState(false);
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -70,6 +71,39 @@ export default function EnrolFormSettings() {
       setError(errorText(e));
     } finally {
       setTesting(false);
+    }
+  };
+
+  const refreshMail = () => api<{ data: EmailServerStatus }>("/api/cms/admin/email/status").then((m) => setMail(m.data)).catch(() => {});
+
+  const resendFailed = async () => {
+    setBusy("resend");
+    setError("");
+    setNotice("");
+    try {
+      const r = await api<{ data: { requeued: number } }>("/api/cms/admin/email/resend-failed", json("POST"));
+      setNotice(r.data.requeued ? `Re-sending ${r.data.requeued} failed email${r.data.requeued === 1 ? "" : "s"} — they'll go out over the next minute.` : "No failed emails to resend.");
+      refreshMail();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const nudgeEnquiries = async () => {
+    if (!window.confirm("Email everyone who only sent a general enquiry (and hasn't paid), inviting them to enrol? Each person is emailed just once.")) return;
+    setBusy("nudge");
+    setError("");
+    setNotice("");
+    try {
+      const r = await api<{ data: { queued: number } }>("/api/cms/admin/email/enquiry-nudge", json("POST"));
+      setNotice(r.data.queued ? `Sending the invite to ${r.data.queued} enquiry contact${r.data.queued === 1 ? "" : "s"}.` : "No new enquiry contacts to email — everyone was already invited or has enrolled.");
+      refreshMail();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
     }
   };
 
@@ -141,6 +175,19 @@ export default function EnrolFormSettings() {
                 {testing ? "Sending…" : "Send test email"}
               </Button>
             </div>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              {mail.failed > 0 && (
+                <Button variant="secondary" disabled={!!busy} onClick={resendFailed} className="shrink-0">
+                  {busy === "resend" ? "Resending…" : `Resend ${mail.failed} failed`}
+                </Button>
+              )}
+              <Button variant="secondary" disabled={!!busy} onClick={nudgeEnquiries} className="shrink-0">
+                {busy === "nudge" ? "Sending…" : "Email past enquiry people"}
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-neutral-400">
+              &ldquo;Resend failed&rdquo; re-sends confirmations that failed earlier (e.g. during an email outage). &ldquo;Email past enquiry people&rdquo; invites everyone who only sent a general enquiry to enrol — each person once.
+            </p>
           </>
         ) : (
           <Notice>
