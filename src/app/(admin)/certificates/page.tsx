@@ -1,9 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorText, json, SITE_URL } from "@/lib/api";
+import { api, API_URL, errorText, json, SITE_URL } from "@/lib/api";
 import { PageHeader } from "@/components/AdminShell";
 import { Badge, Button, cx, inputClass, Notice, Segmented, Spinner } from "@/components/ui";
+import { Templates, type Template } from "./templates";
+
+interface Dash { total: number; valid: number; revoked: number; generated: number; published: number; emails_sent: number; emails_pending: number; emails_failed: number; checks: number; templates: number }
 
 interface Certificate {
   id: string;
@@ -13,6 +16,12 @@ interface Certificate {
   courseName: string;
   issuedOn: string | null;
   status: "valid" | "revoked";
+  programType?: string | null;
+  participantEmail: string;
+  programDate: string | null;
+  hasPdf: boolean;
+  published: boolean;
+  emailStatus: "none" | "pending" | "sent" | "failed";
   verifyCount: number;
   lastVerifiedAt: string | null;
   createdAt: string;
@@ -20,8 +29,20 @@ interface Certificate {
 interface Stats { total: number; valid: number; revoked: number; checks: number; checked: number; checks7d: number }
 interface ListResponse { data: Certificate[]; total: number; stats: Stats; courses: { code: string; name: string; n: number }[] }
 interface ImportResult { added: number; updated: number; alreadyThere: number; repeatedInFile: number; errorCount: number; errors: { row: number; certificateId: string; message: string }[] }
+interface Format {
+  id: string;
+  key: string;
+  label: string;
+  prefix: string;
+  includeYear: boolean;
+  year: number;
+  separator: string;
+  seqPadding: number;
+  nextSeq: number;
+  nextId: string;
+}
 
-type Row = { certificateId: string; name: string; courseCode: string; courseName: string; issuedOn: string };
+type Row = { certificateId: string; name: string; email: string; courseCode: string; courseName: string; issuedOn: string; programDate: string };
 type StatusFilter = "all" | "valid" | "revoked";
 
 const SURFACE = "min-w-0 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-6";
@@ -64,17 +85,19 @@ function splitLine(line: string, sep: string): string[] {
   return out;
 }
 
-const FIELDS: (keyof Row)[] = ["certificateId", "name", "courseCode", "courseName", "issuedOn"];
-const FIELD_LABEL: Record<keyof Row, string> = { certificateId: "Certificate ID", name: "Name", courseCode: "Course code", courseName: "Course name", issuedOn: "Issued on" };
+const FIELDS: (keyof Row)[] = ["certificateId", "name", "email", "courseCode", "courseName", "issuedOn", "programDate"];
+const FIELD_LABEL: Record<keyof Row, string> = { certificateId: "Certificate ID", name: "Name", email: "Email", courseCode: "Course code", courseName: "Programme", issuedOn: "Issued on", programDate: "Programme date" };
 
 function headerField(h: string): keyof Row | null {
   const s = h.toLowerCase().replace(/[^a-z]/g, "");
   if (!s) return null;
   if (s.includes("cert") || s === "id" || s === "certid" || s === "certificateno") return "certificateId";
+  if (s.includes("email") || s.includes("mail")) return "email";
   if (s.includes("code")) return "courseCode";
+  if (s.includes("programdate") || s.includes("eventdate") || s.includes("coursedate")) return "programDate";
   if (s.includes("date") || s.includes("issued")) return "issuedOn";
-  if (s.includes("course") || s.includes("programme") || s.includes("program") || s.includes("title")) return "courseName";
-  if (s.includes("name") || s.includes("student") || s.includes("holder") || s.includes("learner")) return "name";
+  if (s.includes("course") || s.includes("programme") || s.includes("program") || s.includes("title") || s.includes("workshop")) return "courseName";
+  if (s.includes("name") || s.includes("student") || s.includes("holder") || s.includes("learner") || s.includes("participant")) return "name";
   return null;
 }
 
@@ -94,13 +117,13 @@ function parseSheet(raw: string): { rows: Row[]; columns: (keyof Row)[] } {
   const rows = (hasHeader ? lines.slice(1) : lines)
     .map((l) => {
       const cells = splitLine(l, sep);
-      const r: Row = { certificateId: "", name: "", courseCode: "", courseName: "", issuedOn: "" };
+      const r: Row = { certificateId: "", name: "", email: "", courseCode: "", courseName: "", issuedOn: "", programDate: "" };
       columns.forEach((f, i) => {
         if (f && !r[f]) r[f] = (cells[i] ?? "").trim();
       });
       return r;
     })
-    .filter((r) => r.certificateId);
+    .filter((r) => r.certificateId || r.name || r.email);
   return { rows, columns: columns.filter((c): c is keyof Row => !!c) };
 }
 
@@ -115,6 +138,24 @@ export default function CertificatesPage() {
   const [status, setStatus] = useState<StatusFilter>("all");
   const [course, setCourse] = useState("");
   const [error, setError] = useState("");
+  const [formats, setFormats] = useState<Format[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [dash, setDash] = useState<Dash | null>(null);
+
+  const loadFormats = useCallback(() => {
+    api<{ data: Format[] }>("/api/cms/admin/certificates/id-formats").then((r) => setFormats(r.data)).catch(() => {});
+  }, []);
+  const loadTemplates = useCallback(() => {
+    api<{ data: Template[] }>("/api/cms/admin/certificate-templates").then((r) => setTemplates(r.data)).catch(() => {});
+  }, []);
+  const loadDash = useCallback(() => {
+    api<{ data: Dash }>("/api/cms/admin/certificates/dashboard").then((r) => setDash(r.data)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    loadFormats();
+    loadTemplates();
+    loadDash();
+  }, [loadFormats, loadTemplates, loadDash]);
 
   const query = useMemo(() => {
     const p = new URLSearchParams({ limit: String(PAGE) });
@@ -148,7 +189,10 @@ export default function CertificatesPage() {
   };
 
   const rows = list ? [...list.data, ...extra] : null;
-  const s = list?.stats;
+  const reload = () => {
+    load();
+    loadDash();
+  };
 
   return (
     <>
@@ -169,10 +213,10 @@ export default function CertificatesPage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { label: "Certificates", value: s ? n(s.total) : "—", sub: list ? `${n(list.courses.length)} course code${list.courses.length === 1 ? "" : "s"}` : "", grad: "from-[#fff0e6]", dot: "#ff5e00" },
-          { label: "Valid", value: s ? n(s.valid) : "—", sub: "Show as verified", grad: "from-[#e9f9ef]", dot: "#22c55e" },
-          { label: "Revoked", value: s ? n(s.revoked) : "—", sub: "Show as revoked", grad: "from-[#ffecec]", dot: "#ef4444" },
-          { label: "Checked on the site", value: s ? n(s.checks) : "—", sub: s ? `${n(s.checked)} certificates · ${n(s.checks7d)} this week` : "", grad: "from-[#f1edff]", dot: "#8b7cf6" },
+          { label: "Certificates", value: dash ? n(dash.total) : "—", sub: dash ? `${n(dash.templates)} template${dash.templates === 1 ? "" : "s"}` : "", grad: "from-[#fff0e6]", dot: "#ff5e00" },
+          { label: "Generated", value: dash ? n(dash.generated) : "—", sub: dash ? `${n(dash.published)} published` : "", grad: "from-[#e9f9ef]", dot: "#22c55e" },
+          { label: "Emails sent", value: dash ? n(dash.emails_sent) : "—", sub: dash ? `${n(dash.emails_pending)} pending · ${n(dash.emails_failed)} failed` : "", grad: "from-[#f1edff]", dot: "#8b7cf6" },
+          { label: "Checked on the site", value: dash ? n(dash.checks) : "—", sub: dash ? `${n(dash.valid)} valid · ${n(dash.revoked)} revoked` : "", grad: "from-[#e8f8ff]", dot: "#5ec8f0" },
         ].map((k) => (
           <div key={k.label} className={cx("min-w-0 rounded-3xl bg-gradient-to-br to-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]", k.grad)}>
             <p className="flex items-center gap-1.5 text-xs font-medium text-neutral-500">
@@ -186,9 +230,13 @@ export default function CertificatesPage() {
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
-        <Upload onDone={load} />
-        <AddOne onDone={load} />
+        <Upload onDone={reload} formats={formats} />
+        <AddOne onDone={reload} formats={formats} />
       </div>
+
+      <Templates templates={templates} onChange={loadTemplates} />
+
+      <IdFormats formats={formats} onChange={loadFormats} />
 
       <section className={cx(SURFACE, "mt-4")}>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -237,12 +285,13 @@ export default function CertificatesPage() {
                     <th className="px-3 py-2 font-semibold">Issued</th>
                     <th className="px-3 py-2 font-semibold">Checked</th>
                     <th className="px-3 py-2 font-semibold">Status</th>
+                    <th className="px-3 py-2 font-semibold">File</th>
                     <th className="py-2 pl-3" />
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((c) => (
-                    <CertRow key={c.id} c={c} onChanged={load} onError={setError} />
+                    <CertRow key={c.id} c={c} templates={templates} onChanged={reload} onError={setError} />
                   ))}
                 </tbody>
               </table>
@@ -263,10 +312,11 @@ export default function CertificatesPage() {
 
 // ---------------------------------------------------------------------------
 
-function Upload({ onDone }: { onDone: () => void }) {
+function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
   const [raw, setRaw] = useState("");
   const [fileName, setFileName] = useState("");
   const [existing, setExisting] = useState<"skip" | "update">("skip");
+  const [autoType, setAutoType] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState("");
@@ -293,7 +343,7 @@ function Upload({ onDone }: { onDone: () => void }) {
     setError("");
     setResult(null);
     try {
-      const r = await api<{ data: ImportResult }>("/api/cms/admin/certificates/import", json("POST", { rows: parsed.rows, existing }));
+      const r = await api<{ data: ImportResult }>("/api/cms/admin/certificates/import", json("POST", { rows: parsed.rows, existing, programType: autoType }));
       setResult(r.data);
       if (r.data.errorCount === 0) {
         setRaw("");
@@ -387,6 +437,19 @@ function Upload({ onDone }: { onDone: () => void }) {
             </table>
             {parsed.rows.length > 4 && <p className="mt-1 text-xs text-neutral-400">and {n(parsed.rows.length - 4)} more</p>}
           </div>
+          {!parsed.columns.includes("certificateId") && formats.length > 0 && (
+            <label className="mt-3 flex flex-col gap-1 text-sm text-neutral-600">
+              <span>No ID column — generate IDs for programme type:</span>
+              <select value={autoType} onChange={(e) => setAutoType(e.target.value)} aria-label="Generate IDs for type" className={cx(inputClass, "sm:w-72")}>
+                <option value="">Choose a programme type…</option>
+                {formats.map((f) => (
+                  <option key={f.key} value={f.key}>
+                    {f.label} — next {f.nextId}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <Segmented
               label="IDs already added"
@@ -397,7 +460,7 @@ function Upload({ onDone }: { onDone: () => void }) {
                 { value: "update", label: "Update them" },
               ]}
             />
-            <Button onClick={upload} disabled={busy}>
+            <Button onClick={upload} disabled={busy || (!parsed.columns.includes("certificateId") && !autoType)}>
               {busy ? "Uploading…" : `Upload ${n(parsed.rows.length)}`}
             </Button>
           </div>
@@ -405,7 +468,7 @@ function Upload({ onDone }: { onDone: () => void }) {
       )}
       {raw.trim() && parsed.rows.length === 0 && (
         <div className="mt-4">
-          <Notice tone="error">No certificate IDs found. Put the IDs in the first column, or add a heading row with &quot;Certificate ID&quot;.</Notice>
+          <Notice tone="error">No rows found. Include at least a Certificate ID, Name or Email column.</Notice>
         </div>
       )}
 
@@ -439,20 +502,34 @@ function Upload({ onDone }: { onDone: () => void }) {
   );
 }
 
-const EMPTY: Row = { certificateId: "", name: "", courseCode: "", courseName: "", issuedOn: "" };
+const EMPTY: Row = { certificateId: "", name: "", email: "", courseCode: "", courseName: "", issuedOn: "", programDate: "" };
 
-function AddOne({ onDone }: { onDone: () => void }) {
+function AddOne({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
   const [f, setF] = useState<Row>(EMPTY);
+  const [auto, setAuto] = useState(false);
+  const [programType, setProgramType] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const set = (k: keyof Row) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
+
+  // Default to auto-generate once formats exist and pick the first type.
+  useEffect(() => {
+    if (formats.length && !programType) {
+      setProgramType(formats[0].key);
+      setAuto(true);
+    }
+  }, [formats, programType]);
+
+  const chosen = formats.find((x) => x.key === programType);
+  const ready = auto ? !!programType : !!f.certificateId.trim();
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setMsg(null);
     try {
-      const r = await api<{ data: Certificate }>("/api/cms/admin/certificates", json("POST", f));
+      const body = auto ? { ...f, certificateId: "", programType } : { ...f, programType: "" };
+      const r = await api<{ data: Certificate }>("/api/cms/admin/certificates", json("POST", body));
       setMsg({ tone: "success", text: `${r.data.certificateId} added.` });
       setF(EMPTY);
       onDone();
@@ -466,18 +543,50 @@ function AddOne({ onDone }: { onDone: () => void }) {
   return (
     <form onSubmit={save} className={SURFACE}>
       <h2 className="text-lg font-semibold tracking-tight">Add one</h2>
+      {formats.length > 0 && (
+        <div className="mt-3">
+          <Segmented
+            label="Certificate ID"
+            value={auto ? "auto" : "manual"}
+            onChange={(v) => setAuto(v === "auto")}
+            options={[
+              { value: "auto", label: "Generate ID" },
+              { value: "manual", label: "Type an ID" },
+            ]}
+          />
+        </div>
+      )}
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-1">
-        <input required value={f.certificateId} onChange={set("certificateId")} placeholder="Certificate ID, e.g. EDUFSF0101252" aria-label="Certificate ID" className={cx(inputClass, "uppercase placeholder:normal-case")} />
+        {auto && formats.length > 0 ? (
+          <label className="flex flex-col gap-1 text-sm text-neutral-500">
+            <span>Programme type → ID</span>
+            <select value={programType} onChange={(e) => setProgramType(e.target.value)} aria-label="Programme type" className={inputClass}>
+              {formats.map((x) => (
+                <option key={x.key} value={x.key}>
+                  {x.label} — next {x.nextId}
+                </option>
+              ))}
+            </select>
+            {chosen && <span className="text-xs text-neutral-400">This certificate will be {chosen.nextId}.</span>}
+          </label>
+        ) : (
+          <input required={!auto} value={f.certificateId} onChange={set("certificateId")} placeholder="Certificate ID, e.g. EDUFSF0101252" aria-label="Certificate ID" className={cx(inputClass, "uppercase placeholder:normal-case")} />
+        )}
         <input value={f.name} onChange={set("name")} placeholder="Name on the certificate" aria-label="Name" className={inputClass} />
+        <input type="email" value={f.email} onChange={set("email")} placeholder="Participant email (for sending)" aria-label="Participant email" className={inputClass} />
         <input value={f.courseCode} onChange={set("courseCode")} placeholder="Course code, e.g. FSF0101" aria-label="Course code" className={cx(inputClass, "uppercase placeholder:normal-case")} />
-        <input value={f.courseName} onChange={set("courseName")} placeholder="Course name" aria-label="Course name" className={inputClass} />
+        <input value={f.courseName} onChange={set("courseName")} placeholder="Programme name" aria-label="Programme name" className={inputClass} />
         <label className="flex items-center gap-3 text-sm text-neutral-500">
-          <span className="shrink-0">Issued on</span>
+          <span className="shrink-0 w-24">Issued on</span>
           <input type="date" value={f.issuedOn} onChange={set("issuedOn")} aria-label="Issued on" className={inputClass} />
+        </label>
+        <label className="flex items-center gap-3 text-sm text-neutral-500">
+          <span className="shrink-0 w-24">Programme date</span>
+          <input type="date" value={f.programDate} onChange={set("programDate")} aria-label="Programme date" className={inputClass} />
         </label>
       </div>
       <div className="mt-4 flex items-center gap-3">
-        <Button type="submit" disabled={busy || !f.certificateId.trim()}>
+        <Button type="submit" disabled={busy || !ready}>
           {busy ? "Adding…" : "Add certificate"}
         </Button>
       </div>
@@ -490,7 +599,205 @@ function AddOne({ onDone }: { onDone: () => void }) {
   );
 }
 
-function CertRow({ c, onChanged, onError }: { c: Certificate; onChanged: () => void; onError: (m: string) => void }) {
+// ---------------------------------------------------------------------------
+// Certificate ID formats (the auto-ID generator)
+// ---------------------------------------------------------------------------
+
+const SEPARATORS = [
+  { value: "-", label: "EDW-2026-0001" },
+  { value: "", label: "EDW20260001" },
+  { value: "/", label: "EDW/2026/0001" },
+  { value: "_", label: "EDW_2026_0001" },
+];
+
+const BLANK_FORMAT = { key: "", label: "", prefix: "", includeYear: true, year: new Date().getFullYear(), separator: "-", seqPadding: 4, nextSeq: 1 };
+type FormatDraft = typeof BLANK_FORMAT;
+
+function preview(d: Pick<FormatDraft, "prefix" | "includeYear" | "year" | "separator" | "seqPadding" | "nextSeq">): string {
+  const parts = [d.prefix.toUpperCase() || "EDW"];
+  if (d.includeYear) parts.push(String(d.year));
+  parts.push(String(Math.max(d.nextSeq, 1)).padStart(Math.min(Math.max(d.seqPadding, 1), 8), "0"));
+  return parts.join(d.separator);
+}
+
+function IdFormats({ formats, onChange }: { formats: Format[]; onChange: () => void }) {
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+
+  return (
+    <section className={cx(SURFACE, "mt-4")}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">Certificate ID formats</h2>
+          <p className="mt-1 text-sm text-neutral-500">Define how IDs are generated for each programme type. Leave the ID blank when adding a certificate to use the next number here.</p>
+        </div>
+        {!adding && (
+          <Button variant="secondary" onClick={() => setAdding(true)}>
+            Add a format
+          </Button>
+        )}
+      </div>
+      {error && (
+        <div className="mt-3">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
+      {adding && (
+        <FormatEditor
+          initial={BLANK_FORMAT}
+          onCancel={() => setAdding(false)}
+          onSave={async (d) => {
+            setError("");
+            try {
+              await api("/api/cms/admin/certificates/id-formats", json("POST", d));
+              setAdding(false);
+              onChange();
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
+        />
+      )}
+      <div className="mt-4 space-y-2">
+        {formats.length === 0 && !adding ? (
+          <p className="py-6 text-center text-sm text-neutral-400">No formats yet. Add one to generate certificate IDs automatically.</p>
+        ) : (
+          formats.map((x) => <FormatRow key={x.id} fmt={x} onChange={onChange} onError={setError} />)
+        )}
+      </div>
+    </section>
+  );
+}
+
+function FormatRow({ fmt, onChange, onError }: { fmt: Format; onChange: () => void; onError: (m: string) => void }) {
+  const [edit, setEdit] = useState(false);
+  if (edit) {
+    return (
+      <FormatEditor
+        initial={fmt}
+        onCancel={() => setEdit(false)}
+        onSave={async (d) => {
+          onError("");
+          try {
+            await api(`/api/cms/admin/certificates/id-formats/${fmt.id}`, json("PUT", d));
+            setEdit(false);
+            onChange();
+          } catch (e) {
+            onError(errorText(e));
+          }
+        }}
+      />
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#f7f7f9] px-4 py-3">
+      <div className="min-w-0">
+        <p className="font-medium">
+          {fmt.label} <span className="ml-1 text-xs text-neutral-400">{fmt.key}</span>
+        </p>
+        <p className="text-sm text-neutral-500">
+          Next: <span className="font-mono font-medium text-neutral-700">{fmt.nextId}</span>
+        </p>
+      </div>
+      <div className="flex items-center gap-1">
+        <Button size="sm" variant="ghost" onClick={() => setEdit(true)}>
+          Edit
+        </Button>
+        <Button
+          size="sm"
+          variant="danger"
+          onClick={() =>
+            window.confirm(`Delete the "${fmt.label}" ID format? Certificates already issued keep their IDs.`) &&
+            api(`/api/cms/admin/certificates/id-formats/${fmt.id}`, json("DELETE")).then(onChange).catch((e) => onError(errorText(e)))
+          }
+        >
+          Delete
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function FormatEditor({ initial, onSave, onCancel }: { initial: FormatDraft | Format; onCancel: () => void; onSave: (d: FormatDraft) => Promise<void> }) {
+  const [d, setD] = useState<FormatDraft>({
+    key: initial.key,
+    label: initial.label,
+    prefix: initial.prefix,
+    includeYear: initial.includeYear,
+    year: initial.year,
+    separator: initial.separator,
+    seqPadding: initial.seqPadding,
+    nextSeq: initial.nextSeq,
+  });
+  const [busy, setBusy] = useState(false);
+  const up = (patch: Partial<FormatDraft>) => setD((x) => ({ ...x, ...patch }));
+  const num = (v: string, min: number, max: number) => Math.min(Math.max(parseInt(v || "0", 10) || min, min), max);
+
+  return (
+    <div className="mt-3 rounded-2xl border border-neutral-200 p-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="flex flex-col gap-1 text-sm text-neutral-500">
+          <span>Name</span>
+          <input value={d.label} onChange={(e) => up({ label: e.target.value })} placeholder="Free Webinar" aria-label="Format name" className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-neutral-500">
+          <span>Key (type)</span>
+          <input value={d.key} onChange={(e) => up({ key: e.target.value })} placeholder="free-webinar" aria-label="Format key" className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-neutral-500">
+          <span>Prefix</span>
+          <input value={d.prefix} onChange={(e) => up({ prefix: e.target.value.toUpperCase() })} placeholder="EDW" aria-label="Prefix" className={cx(inputClass, "uppercase")} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-neutral-500">
+          <span>Year</span>
+          <input type="number" value={d.year} onChange={(e) => up({ year: num(e.target.value, 2000, 2100) })} aria-label="Year" className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-neutral-500">
+          <span>Digits</span>
+          <input type="number" value={d.seqPadding} onChange={(e) => up({ seqPadding: num(e.target.value, 1, 8) })} aria-label="Number of digits" className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-neutral-500">
+          <span>Next number</span>
+          <input type="number" value={d.nextSeq} onChange={(e) => up({ nextSeq: num(e.target.value, 1, 9999999) })} aria-label="Next number" className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-neutral-500">
+          <span>Separator</span>
+          <select value={d.separator} onChange={(e) => up({ separator: e.target.value })} aria-label="Separator" className={inputClass}>
+            {SEPARATORS.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 self-end text-sm text-neutral-600">
+          <input type="checkbox" checked={d.includeYear} onChange={(e) => up({ includeYear: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
+          Include the year
+        </label>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button
+          disabled={busy || !d.key.trim() || !d.label.trim() || !d.prefix.trim()}
+          onClick={async () => {
+            setBusy(true);
+            await onSave(d);
+            setBusy(false);
+          }}
+        >
+          {busy ? "Saving…" : "Save format"}
+        </Button>
+        <Button variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <span className="text-sm text-neutral-500">
+          Next ID: <span className="font-mono font-medium text-neutral-700">{preview(d)}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function CertRow({ c, templates, onChanged, onError }: { c: Certificate; templates: Template[]; onChanged: () => void; onError: (m: string) => void }) {
   const [edit, setEdit] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -506,7 +813,10 @@ function CertRow({ c, onChanged, onError }: { c: Certificate; onChanged: () => v
       setBusy(false);
     }
   };
-  const put = (body: Partial<Row> | { status: "valid" | "revoked" }) => run(() => api(`/api/cms/admin/certificates/${c.id}`, json("PUT", body)));
+  const put = (body: Partial<Row> | { status?: "valid" | "revoked"; published?: boolean }) => run(() => api(`/api/cms/admin/certificates/${c.id}`, json("PUT", body)));
+  const generate = () => run(() => api(`/api/cms/admin/certificates/${c.id}/generate`, json("POST", { templateId: templates[0]?.id })));
+  const emailIt = (attach: boolean) => run(() => api(`/api/cms/admin/certificates/${c.id}/email`, json("POST", { attach })));
+  const openPdf = () => window.open(`${API_URL}/api/cms/admin/certificates/${c.id}/pdf`, "_blank");
 
   if (edit) {
     const set = (k: keyof Row) => (e: React.ChangeEvent<HTMLInputElement>) => setEdit((x) => (x ? { ...x, [k]: e.target.value } : x));
@@ -516,16 +826,19 @@ function CertRow({ c, onChanged, onError }: { c: Certificate; onChanged: () => v
         <td className="py-2 pr-3">
           <input value={edit.certificateId} onChange={set("certificateId")} aria-label="Certificate ID" className={cx(cell, "uppercase")} />
         </td>
-        <td className="px-3 py-2">
-          <input value={edit.name} onChange={set("name")} aria-label="Name" className={cell} />
+        <td className="space-y-1 px-3 py-2">
+          <input value={edit.name} onChange={set("name")} placeholder="Name" aria-label="Name" className={cell} />
+          <input type="email" value={edit.email} onChange={set("email")} placeholder="Email" aria-label="Email" className={cell} />
         </td>
         <td className="space-y-1 px-3 py-2">
           <input value={edit.courseCode} onChange={set("courseCode")} placeholder="Code" aria-label="Course code" className={cx(cell, "uppercase")} />
-          <input value={edit.courseName} onChange={set("courseName")} placeholder="Course name" aria-label="Course name" className={cell} />
+          <input value={edit.courseName} onChange={set("courseName")} placeholder="Programme name" aria-label="Programme name" className={cell} />
         </td>
-        <td className="px-3 py-2">
+        <td className="space-y-1 px-3 py-2">
           <input type="date" value={edit.issuedOn} onChange={set("issuedOn")} aria-label="Issued on" className={cell} />
+          <input type="date" value={edit.programDate} onChange={set("programDate")} aria-label="Programme date" className={cell} />
         </td>
+        <td className="px-3 py-2" />
         <td className="px-3 py-2" />
         <td className="px-3 py-2" />
         <td className="whitespace-nowrap py-2 pl-3 text-right">
@@ -543,7 +856,10 @@ function CertRow({ c, onChanged, onError }: { c: Certificate; onChanged: () => v
   return (
     <tr className="border-t border-neutral-100">
       <td className="py-3 pr-3 font-mono text-[13px] font-medium">{c.certificateId}</td>
-      <td className="px-3 py-3">{c.name || <span className="text-neutral-300">—</span>}</td>
+      <td className="px-3 py-3">
+        {c.name || <span className="text-neutral-300">—</span>}
+        {c.participantEmail && <span className="block text-xs text-neutral-400">{c.participantEmail}</span>}
+      </td>
       <td className="px-3 py-3">
         {c.courseCode || c.courseName ? (
           <>
@@ -565,8 +881,45 @@ function CertRow({ c, onChanged, onError }: { c: Certificate; onChanged: () => v
         )}
       </td>
       <td className="px-3 py-3">{c.status === "valid" ? <Badge tone="green">Valid</Badge> : <Badge tone="red">Revoked</Badge>}</td>
+      <td className="whitespace-nowrap px-3 py-3">
+        <div className="flex flex-wrap gap-1">
+          {c.hasPdf ? <Badge tone="blue">PDF</Badge> : <span className="text-xs text-neutral-300">—</span>}
+          {c.published && <Badge tone="green">Live</Badge>}
+          {c.emailStatus === "sent" && <Badge tone="brand">Emailed</Badge>}
+          {c.emailStatus === "pending" && <Badge tone="amber">Sending</Badge>}
+          {c.emailStatus === "failed" && <Badge tone="red">Email failed</Badge>}
+        </div>
+      </td>
       <td className="whitespace-nowrap py-3 pl-3 text-right">
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEdit({ certificateId: c.certificateId, name: c.name, courseCode: c.courseCode, courseName: c.courseName, issuedOn: c.issuedOn ?? "" })}>
+        {!c.hasPdf ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={generate}>
+            Generate
+          </Button>
+        ) : (
+          <>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={openPdf}>
+              Open
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={generate} title="Regenerate with the latest template">
+              Regen
+            </Button>
+            {!c.published ? (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => put({ published: true })}>
+                Publish
+              </Button>
+            ) : (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => put({ published: false })}>
+                Unpublish
+              </Button>
+            )}
+            {c.participantEmail && c.published && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => emailIt(window.confirm("Attach the PDF to the email? OK = attach, Cancel = link only."))}>
+                Email
+              </Button>
+            )}
+          </>
+        )}
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEdit({ certificateId: c.certificateId, name: c.name, email: c.participantEmail, courseCode: c.courseCode, courseName: c.courseName, issuedOn: c.issuedOn ?? "", programDate: c.programDate ?? "" })}>
           Edit
         </Button>
         {c.status === "valid" ? (

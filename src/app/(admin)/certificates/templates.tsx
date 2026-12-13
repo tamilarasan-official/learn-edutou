@@ -1,0 +1,320 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, API_URL, errorText, json } from "@/lib/api";
+import { Button, cx, inputClass, Notice } from "@/components/ui";
+
+const SURFACE = "min-w-0 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-6";
+
+export type Field = "name" | "program" | "program_date" | "certificate_id" | "issue_date";
+export interface Placeholder {
+  field: Field;
+  xPct: number;
+  yPct: number;
+  sizePct: number;
+  align: "left" | "center" | "right";
+  color: string;
+  bold: boolean;
+}
+export interface Template {
+  id: string;
+  name: string;
+  programType: string;
+  fileType: "image" | "pdf";
+  width: number;
+  height: number;
+  placeholders: Placeholder[];
+}
+
+const FIELD_LABEL: Record<Field, string> = {
+  name: "Name",
+  program: "Programme",
+  program_date: "Programme date",
+  certificate_id: "Certificate ID",
+  issue_date: "Issue date",
+};
+const SAMPLE: Record<Field, string> = {
+  name: "Asha Rao",
+  program: "First Principles Workshop",
+  program_date: "10 December 2026",
+  certificate_id: "EDW-2026-0001",
+  issue_date: "12 December 2026",
+};
+const ALL_FIELDS: Field[] = ["name", "program", "program_date", "certificate_id", "issue_date"];
+const newPlaceholder = (field: Field): Placeholder => ({ field, xPct: 0.5, yPct: 0.5, sizePct: 0.05, align: "center", color: "#111111", bold: field === "name" });
+
+export function Templates({ templates, onChange }: { templates: Template[]; onChange: () => void }) {
+  const [editing, setEditing] = useState<Template | null>(null);
+  const [error, setError] = useState("");
+
+  return (
+    <section className={cx(SURFACE, "mt-4")}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">Certificate templates</h2>
+          <p className="mt-1 text-sm text-neutral-500">Upload a certificate design (PNG, JPG or PDF), then place the name, programme and ID on it. Templates are reused when you generate certificates.</p>
+        </div>
+        <UploadTemplate onDone={onChange} onError={setError} />
+      </div>
+      {error && (
+        <div className="mt-3">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {templates.length === 0 ? (
+          <p className="py-6 text-sm text-neutral-400">No templates yet. Upload one, or leave it empty to use a plain generated certificate.</p>
+        ) : (
+          templates.map((t) => (
+            <div key={t.id} className="rounded-2xl border border-neutral-200 p-3">
+              <div className="aspect-[1.6/1] overflow-hidden rounded-xl bg-neutral-100">
+                <TemplateThumb id={t.id} fileType={t.fileType} />
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{t.name}</p>
+                  <p className="text-xs text-neutral-400">
+                    {t.placeholders.length} field{t.placeholders.length === 1 ? "" : "s"} placed{t.programType ? ` · ${t.programType}` : ""}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
+                    Edit
+                  </Button>
+                  <Button size="sm" variant="danger" onClick={() => window.confirm(`Delete template "${t.name}"? Certificates already generated keep their files.`) && api(`/api/cms/admin/certificate-templates/${t.id}`, json("DELETE")).then(onChange).catch((e) => setError(errorText(e)))}>
+                    Delete
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+      {editing && (
+        <TemplateEditor
+          template={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            onChange();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function useTemplateImage(id: string): string {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let revoke = "";
+    fetch(`${API_URL}/api/cms/admin/certificate-templates/${id}/file`, { credentials: "include" })
+      .then((r) => (r.ok ? r.blob() : Promise.reject()))
+      .then((b) => {
+        revoke = URL.createObjectURL(b);
+        setUrl(revoke);
+      })
+      .catch(() => {});
+    return () => {
+      if (revoke) URL.revokeObjectURL(revoke);
+    };
+  }, [id]);
+  return url;
+}
+
+function TemplateThumb({ id, fileType }: { id: string; fileType: "image" | "pdf" }) {
+  const url = useTemplateImage(id);
+  if (fileType === "pdf") return <div className="grid h-full place-items-center text-xs text-neutral-400">PDF template</div>;
+  if (!url) return <div className="h-full animate-pulse bg-neutral-200" />;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt="" className="h-full w-full object-contain" />;
+}
+
+function UploadTemplate({ onDone, onError }: { onDone: () => void; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLInputElement>(null);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    onError("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("name", file.name.replace(/\.[^.]+$/, "").slice(0, 100) || "Template");
+      await api("/api/cms/admin/certificate-templates", { method: "POST", body: fd });
+      onDone();
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setBusy(false);
+      if (ref.current) ref.current.value = "";
+    }
+  };
+  return (
+    <>
+      <input ref={ref} type="file" accept="image/png,image/jpeg,application/pdf" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
+      <Button variant="secondary" disabled={busy} onClick={() => ref.current?.click()}>
+        {busy ? "Uploading…" : "Upload template"}
+      </Button>
+    </>
+  );
+}
+
+function TemplateEditor({ template, onClose, onSaved }: { template: Template; onClose: () => void; onSaved: () => void }) {
+  const url = useTemplateImage(template.id);
+  const [items, setItems] = useState<Placeholder[]>(template.placeholders);
+  const [sel, setSel] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const boxRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<number | null>(null);
+
+  const used = useMemo(() => new Set(items.map((i) => i.field)), [items]);
+  const current = items[sel];
+  const patch = (p: Partial<Placeholder>) => setItems((xs) => xs.map((x, i) => (i === sel ? { ...x, ...p } : x)));
+
+  const addField = (field: Field) => {
+    setItems((xs) => [...xs, newPlaceholder(field)]);
+    setSel(items.length);
+  };
+  const removeCurrent = () => {
+    setItems((xs) => xs.filter((_, i) => i !== sel));
+    setSel(0);
+  };
+
+  const pointToPct = (clientX: number, clientY: number) => {
+    const box = boxRef.current!.getBoundingClientRect();
+    return { xPct: Math.min(Math.max((clientX - box.left) / box.width, 0), 1), yPct: Math.min(Math.max((clientY - box.top) / box.height, 0), 1) };
+  };
+
+  useEffect(() => {
+    const move = (e: MouseEvent) => {
+      if (drag.current === null) return;
+      const { xPct, yPct } = pointToPct(e.clientX, e.clientY);
+      setItems((xs) => xs.map((x, i) => (i === drag.current ? { ...x, xPct, yPct } : x)));
+    };
+    const up = () => (drag.current = null);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    return () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/cms/admin/certificate-templates/${template.id}`, json("PUT", { placeholders: items }));
+      onSaved();
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-neutral-100 p-4">
+          <h3 className="font-semibold">Place fields on “{template.name}”</h3>
+          <button onClick={onClose} aria-label="Close" className="rounded-full p-1.5 text-neutral-400 hover:bg-neutral-100">✕</button>
+        </div>
+        <div className="grid flex-1 grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-[1fr_280px]">
+          <div>
+            {template.fileType === "pdf" ? (
+              <Notice>This is a PDF template. The visual editor works with image (PNG/JPG) templates — for a PDF, use an image export, or the default centred layout is used.</Notice>
+            ) : (
+              <div ref={boxRef} className="relative mx-auto select-none overflow-hidden rounded-xl border border-neutral-200 bg-neutral-50" style={{ aspectRatio: `${template.width || 1.6}/${template.height || 1}`, containerType: "size" }} onClick={(e) => current && setItems((xs) => xs.map((x, i) => (i === sel ? { ...x, ...pointToPct(e.clientX, e.clientY) } : x)))}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {url && <img src={url} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
+                {items.map((p, i) => (
+                  <div
+                    key={i}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setSel(i);
+                      drag.current = i;
+                    }}
+                    className={cx("absolute -translate-x-1/2 -translate-y-1/2 cursor-move whitespace-nowrap rounded px-1", i === sel ? "outline outline-2 outline-[#ff5e00]" : "outline-dotted outline-1 outline-neutral-400")}
+                    style={{ left: `${p.xPct * 100}%`, top: `${p.yPct * 100}%`, fontSize: `${Math.max(p.sizePct * 100, 2)}cqh`, color: p.color, fontWeight: p.bold ? 700 : 400 }}
+                  >
+                    {SAMPLE[p.field]}
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="mt-2 text-xs text-neutral-400">Click the template to move the selected field; drag a field to reposition it.</p>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <p className="text-sm font-medium">Add a field</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {ALL_FIELDS.filter((f) => !used.has(f)).map((f) => (
+                  <button key={f} onClick={() => addField(f)} className="rounded-full border border-neutral-200 px-2.5 py-1 text-xs hover:bg-neutral-50">
+                    + {FIELD_LABEL[f]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {items.length > 0 && (
+              <div>
+                <p className="text-sm font-medium">Fields</p>
+                <div className="mt-2 space-y-1">
+                  {items.map((p, i) => (
+                    <button key={i} onClick={() => setSel(i)} className={cx("block w-full rounded-lg px-2.5 py-1.5 text-left text-sm", i === sel ? "bg-orange-50 text-[#c74a00]" : "hover:bg-neutral-50")}>
+                      {FIELD_LABEL[p.field]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {current && (
+              <div className="space-y-2 rounded-2xl bg-[#f7f7f9] p-3 text-sm">
+                <p className="font-medium">{FIELD_LABEL[current.field]}</p>
+                <label className="flex items-center justify-between gap-2">
+                  Size
+                  <input type="range" min={2} max={20} value={Math.round(current.sizePct * 100)} onChange={(e) => patch({ sizePct: Number(e.target.value) / 100 })} />
+                </label>
+                <label className="flex items-center justify-between gap-2">
+                  Align
+                  <select value={current.align} onChange={(e) => patch({ align: e.target.value as Placeholder["align"] })} className={cx(inputClass, "w-28 py-1")}>
+                    <option value="left">Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                  </select>
+                </label>
+                <label className="flex items-center justify-between gap-2">
+                  Colour
+                  <input type="color" value={current.color} onChange={(e) => patch({ color: e.target.value })} className="h-7 w-10 rounded" />
+                </label>
+                <label className="flex items-center justify-between gap-2">
+                  Bold
+                  <input type="checkbox" checked={current.bold} onChange={(e) => patch({ bold: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
+                </label>
+                <Button size="sm" variant="danger" onClick={removeCurrent}>
+                  Remove field
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+        {error && (
+          <div className="px-4">
+            <Notice tone="error">{error}</Notice>
+          </div>
+        )}
+        <div className="flex items-center justify-end gap-2 border-t border-neutral-100 p-4">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={busy} onClick={save}>
+            {busy ? "Saving…" : "Save placement"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
