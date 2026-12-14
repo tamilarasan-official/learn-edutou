@@ -7,6 +7,22 @@ import { Badge, Button, cx, inputClass, Notice, Segmented, Spinner } from "@/com
 import { Templates, type Template } from "./templates";
 
 interface Dash { total: number; valid: number; revoked: number; generated: number; published: number; emails_sent: number; emails_pending: number; emails_failed: number; checks: number; templates: number }
+interface Insight {
+  course: string;
+  code: string;
+  total: number;
+  valid: number;
+  revoked: number;
+  generated: number;
+  notGenerated: number;
+  published: number;
+  emailed: number;
+  emailsPending: number;
+  emailsFailed: number;
+  verifications: number;
+  checked: number;
+  lastIssued: string | null;
+}
 
 interface Certificate {
   id: string;
@@ -141,6 +157,7 @@ export default function CertificatesPage() {
   const [formats, setFormats] = useState<Format[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [dash, setDash] = useState<Dash | null>(null);
+  const [insights, setInsights] = useState<Insight[] | null>(null);
 
   const loadFormats = useCallback(() => {
     api<{ data: Format[] }>("/api/cms/admin/certificates/id-formats").then((r) => setFormats(r.data)).catch(() => {});
@@ -150,6 +167,7 @@ export default function CertificatesPage() {
   }, []);
   const loadDash = useCallback(() => {
     api<{ data: Dash }>("/api/cms/admin/certificates/dashboard").then((r) => setDash(r.data)).catch(() => {});
+    api<{ data: Insight[] }>("/api/cms/admin/certificates/insights").then((r) => setInsights(r.data)).catch(() => {});
   }, []);
   useEffect(() => {
     loadFormats();
@@ -228,6 +246,8 @@ export default function CertificatesPage() {
           </div>
         ))}
       </div>
+
+      <CourseInsights insights={insights} />
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         <Upload onDone={reload} formats={formats} />
@@ -941,5 +961,105 @@ function CertRow({ c, templates, onChanged, onError }: { c: Certificate; templat
         </Button>
       </td>
     </tr>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Per-course insights
+// ---------------------------------------------------------------------------
+
+function sumInsights(rows: Insight[]): Insight {
+  const base: Insight = { course: "All courses", code: "", total: 0, valid: 0, revoked: 0, generated: 0, notGenerated: 0, published: 0, emailed: 0, emailsPending: 0, emailsFailed: 0, verifications: 0, checked: 0, lastIssued: null };
+  for (const r of rows) {
+    base.total += r.total;
+    base.valid += r.valid;
+    base.revoked += r.revoked;
+    base.generated += r.generated;
+    base.notGenerated += r.notGenerated;
+    base.published += r.published;
+    base.emailed += r.emailed;
+    base.emailsPending += r.emailsPending;
+    base.emailsFailed += r.emailsFailed;
+    base.verifications += r.verifications;
+    base.checked += r.checked;
+    if (r.lastIssued && (!base.lastIssued || r.lastIssued > base.lastIssued)) base.lastIssued = r.lastIssued;
+  }
+  return base;
+}
+
+function CourseInsights({ insights }: { insights: Insight[] | null }) {
+  const [sel, setSel] = useState("__all__");
+  if (!insights) return null;
+  const all = sumInsights(insights);
+  const row = sel === "__all__" ? all : insights.find((r) => r.course === sel) ?? all;
+  const pct = (part: number) => (row.total ? Math.round((part / row.total) * 100) : 0);
+
+  const tiles = [
+    { label: "Certificates", value: row.total, sub: row.code ? `Code ${row.code}` : "in this course", dot: "#ff5e00", grad: "from-[#fff0e6]" },
+    { label: "Generated", value: row.generated, sub: row.notGenerated ? `${n(row.notGenerated)} not generated` : "all have a PDF", dot: "#22c55e", grad: "from-[#e9f9ef]" },
+    { label: "Live (published)", value: row.published, sub: `${pct(row.published)}% of this course`, dot: "#5ec8f0", grad: "from-[#e8f8ff]" },
+    { label: "Valid", value: row.valid, sub: row.revoked ? `${n(row.revoked)} revoked` : "none revoked", dot: "#8b7cf6", grad: "from-[#f1edff]" },
+    { label: "Verified on site", value: row.verifications, sub: `${n(row.checked)} certificate${row.checked === 1 ? "" : "s"} checked`, dot: "#f59e0b", grad: "from-[#fff7e6]" },
+    { label: "Emailed", value: row.emailed, sub: [row.emailsPending ? `${n(row.emailsPending)} sending` : "", row.emailsFailed ? `${n(row.emailsFailed)} failed` : ""].filter(Boolean).join(" · ") || "delivered", dot: "#ec4899", grad: "from-[#ffecf5]" },
+  ];
+
+  return (
+    <section className={cx(SURFACE, "mt-4")}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">Course insights</h2>
+          <p className="mt-1 text-sm text-neutral-500">Pick a course or webinar to see its full breakdown.</p>
+        </div>
+        <select value={sel} onChange={(e) => setSel(e.target.value)} aria-label="Course" className={cx(inputClass, "sm:w-72")}>
+          <option value="__all__">All courses — {n(all.total)} certificates</option>
+          {insights.map((r) => (
+            <option key={r.course} value={r.course}>
+              {r.course} ({n(r.total)})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {insights.length === 0 ? (
+        <p className="py-6 text-sm text-neutral-400">No certificates yet.</p>
+      ) : (
+        <>
+          <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+            {tiles.map((k) => (
+              <div key={k.label} className={cx("min-w-0 rounded-2xl bg-gradient-to-br to-white p-4 ring-1 ring-inset ring-neutral-100", k.grad)}>
+                <p className="flex items-center gap-1.5 text-xs font-medium text-neutral-500">
+                  <i className="h-2 w-2 rounded-full" style={{ background: k.dot }} />
+                  {k.label}
+                </p>
+                <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">{n(k.value)}</p>
+                <p className="mt-0.5 truncate text-xs text-neutral-400">{k.sub}</p>
+              </div>
+            ))}
+          </div>
+          {/* Progress of this course through the pipeline */}
+          <div className="mt-4 space-y-2">
+            {[
+              { label: "Generated", part: row.generated, tone: "#22c55e" },
+              { label: "Published", part: row.published, tone: "#5ec8f0" },
+              { label: "Emailed", part: row.emailed, tone: "#ec4899" },
+            ].map((b) => (
+              <div key={b.label} className="flex items-center gap-3">
+                <span className="w-24 shrink-0 text-xs text-neutral-500">{b.label}</span>
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-neutral-100">
+                  <div className="h-full rounded-full" style={{ width: `${pct(b.part)}%`, background: b.tone }} />
+                </div>
+                <span className="w-16 shrink-0 text-right text-xs tabular-nums text-neutral-500">
+                  {n(b.part)}/{n(row.total)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-neutral-400">
+            {row.revoked > 0 && <span className="text-red-500">{n(row.revoked)} revoked · </span>}
+            Last issued {row.lastIssued ? day(row.lastIssued) : "—"}.
+          </p>
+        </>
+      )}
+    </section>
   );
 }
