@@ -401,6 +401,9 @@ export default function CertificatesPage() {
           </>
         )}
       </section>
+
+      {/* Deploy marker: if you can see this line, the Admin is running the latest build. */}
+      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: auto-map + required-fields · 2026-12-16</p>
     </>
   );
 }
