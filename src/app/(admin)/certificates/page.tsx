@@ -405,6 +405,22 @@ export default function CertificatesPage() {
 
 // ---------------------------------------------------------------------------
 
+// Lazily load the vendored SheetJS build (served from /public) only when an Excel file is chosen.
+function loadXLSX(): Promise<any> {
+  const w = window as unknown as { XLSX?: any; __xlsxLoading?: Promise<any> };
+  if (w.XLSX) return Promise.resolve(w.XLSX);
+  if (w.__xlsxLoading) return w.__xlsxLoading;
+  w.__xlsxLoading = new Promise<any>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/vendor/xlsx.mini.min.js";
+    s.async = true;
+    s.onload = () => (w.XLSX ? resolve(w.XLSX) : reject(new Error("xlsx")));
+    s.onerror = () => reject(new Error("xlsx"));
+    document.head.appendChild(s);
+  });
+  return w.__xlsxLoading;
+}
+
 const TABLE_COLS: { key: keyof Row; label: string; type?: string; w: string }[] = [
   { key: "name", label: "Name", w: "min-w-[130px]" },
   { key: "email", label: "Email", type: "email", w: "min-w-[150px]" },
@@ -432,15 +448,25 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
 
   const readFile = (f: File | undefined) => {
     if (!f) return;
-    if (/\.xlsx?$/i.test(f.name)) {
-      setError("Excel files can't be read directly. In Excel use File → Save As → CSV, or copy the cells and paste them below.");
+    setResult(null);
+    setError("");
+    if (/\.(xlsx|xlsm|xls)$/i.test(f.name)) {
+      loadXLSX()
+        .then((XLSX) =>
+          f.arrayBuffer().then((buf) => {
+            const wb = XLSX.read(buf, { type: "array", cellDates: true });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            if (!ws) throw new Error("empty");
+            setRaw(XLSX.utils.sheet_to_csv(ws, { FS: "\t", dateNF: "yyyy-mm-dd" }));
+            setFileName(f.name);
+          }),
+        )
+        .catch(() => setError("Couldn't read that Excel file. Save it as CSV (File → Save As → CSV), or copy the cells and paste them below."));
       return;
     }
     f.text().then((t) => {
       setRaw(t);
       setFileName(f.name);
-      setResult(null);
-      setError("");
     });
   };
 
@@ -479,7 +505,7 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
         </a>
       </div>
       <p className="mt-1 text-sm text-neutral-500">
-        Add students two ways: <b>Paste / CSV</b> if you already have a sheet, or <b>Type rows</b> to enter them by hand. Fields: Name, Email, Course code, Course / programme name, Issued on, Programme date — and Certificate ID (leave blank to auto-generate; pick a programme type). Saving creates the certificates; each row then has a <b>Preview</b> button and an Edit.
+        Add students two ways: <b>Paste / CSV</b> if you already have a sheet (CSV or <b>Excel .xlsx</b>, or paste rows), or <b>Type rows</b> to enter them by hand. Fields: Name, Email, Course code, Course / programme name, Issued on, Programme date — and Certificate ID (leave blank to auto-generate; pick a programme type). Saving creates the certificates; each row then has a <b>Preview</b> button and an Edit.
       </p>
 
       <div className="mt-3">
@@ -587,7 +613,7 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input ref={fileRef} type="file" accept=".csv,.txt,.tsv,.xls,.xlsx,text/csv" className="hidden" onChange={(e) => (readFile(e.target.files?.[0]), (e.target.value = ""))} />
         <Button variant="secondary" onClick={() => fileRef.current?.click()}>
-          Choose CSV file
+          Choose CSV / Excel file
         </Button>
         {fileName && <span className="text-sm text-neutral-500">{fileName}</span>}
         {raw && (
