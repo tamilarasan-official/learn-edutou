@@ -389,7 +389,7 @@ export default function CertificatesPage() {
       </section>
 
       {/* Deploy marker: if you can see this line, the Admin is running the latest build. */}
-      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: course code + name size + consistent footer · 2026-12-17b</p>
+      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: exact template sizes · 2026-12-17c</p>
     </>
   );
 }
@@ -440,7 +440,7 @@ function BulkGenerate({
   const [programType, setProgramType] = useState("");
   const [certId, setCertId] = useState("");
   const [description, setDescription] = useState("");
-  const [nameScale, setNameScale] = useState(0.7);
+  const [nameScale, setNameScale] = useState(1);
   const [issuedOn, setIssuedOn] = useState("");
   const [programDate, setProgramDate] = useState("");
   const [raw, setRaw] = useState("");
@@ -642,10 +642,10 @@ function BulkGenerate({
           <label className="mt-3 flex flex-col gap-1 text-sm text-neutral-500 sm:w-64">
             <span>Name size</span>
             <select value={nameScale} onChange={(e) => setNameScale(Number(e.target.value))} aria-label="Name size" className={inputClass}>
-              <option value={1}>Large (template default)</option>
-              <option value={0.85}>Big</option>
-              <option value={0.7}>Medium</option>
-              <option value={0.55}>Small</option>
+              <option value={1.15}>Larger</option>
+              <option value={1}>Same as template (default)</option>
+              <option value={0.85}>Smaller</option>
+              <option value={0.7}>Small</option>
             </select>
             <span className="text-xs text-neutral-400">How big the participant name prints. Use Preview to check.</span>
           </label>
