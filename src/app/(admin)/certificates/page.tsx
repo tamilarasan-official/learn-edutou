@@ -44,7 +44,6 @@ interface Certificate {
 }
 interface Stats { total: number; valid: number; revoked: number; checks: number; checked: number; checks7d: number }
 interface ListResponse { data: Certificate[]; total: number; stats: Stats; courses: { code: string; name: string; n: number }[] }
-interface ImportResult { added: number; updated: number; alreadyThere: number; repeatedInFile: number; errorCount: number; errors: { row: number; certificateId: string; message: string }[] }
 interface Format {
   id: string;
   key: string;
@@ -101,56 +100,43 @@ function splitLine(line: string, sep: string): string[] {
   return out;
 }
 
-const FIELDS: (keyof Row)[] = ["certificateId", "name", "email", "courseCode", "courseName", "issuedOn", "programDate"];
-const FIELD_LABEL: Record<keyof Row, string> = { certificateId: "Certificate ID", name: "Name", email: "Email", courseCode: "Course code", courseName: "Programme", issuedOn: "Issued on", programDate: "Programme date" };
+type Person = { name: string; email: string };
 
-// Every field except the email is required when adding certificates.
-const REQUIRED_FIELDS: (keyof Row)[] = ["name", "courseCode", "courseName", "issuedOn", "programDate"];
-const rowMissing = (r: Row): (keyof Row)[] => REQUIRED_FIELDS.filter((f) => !String(r[f] ?? "").trim());
-const missingLabels = (r: Row): string => rowMissing(r).map((f) => FIELD_LABEL[f]).join(", ");
-
-function headerField(h: string): keyof Row | null {
-  const s = h.toLowerCase().replace(/[^a-z]/g, "");
-  if (!s) return null;
-  if (s.includes("cert") || s === "id" || s === "certid" || s === "certificateno") return "certificateId";
-  if (s.includes("email") || s.includes("mail")) return "email";
-  if (s.includes("code")) return "courseCode";
-  if (s.includes("programdate") || s.includes("eventdate") || s.includes("coursedate")) return "programDate";
-  if (s.includes("date") || s.includes("issued")) return "issuedOn";
-  if (s.includes("course") || s.includes("programme") || s.includes("program") || s.includes("title") || s.includes("workshop")) return "courseName";
-  if (s.includes("name") || s.includes("student") || s.includes("holder") || s.includes("learner") || s.includes("participant")) return "name";
-  return null;
-}
+const HEADER_WORDS = new Set(["name", "fullname", "participant", "participantname", "participants", "participantemail", "email", "emailaddress", "studentname", "student", "learner", "holder", "holdername"]);
+const EMAIL_RE = /\S+@\S+\.\S+/;
+const normHead = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 
 /**
- * Columns are found by their heading (Certificate ID, Name, Course code,
- * Course name, Issued on, in any order). Without headings the order above is
- * used, so a single column of IDs works too.
+ * Pull participant names (and optional emails) out of a pasted sheet, CSV or
+ * Excel. A single column of names works on its own; a Name / Email header row is
+ * detected and skipped when present.
  */
-function parseSheet(raw: string): { rows: Row[]; columns: (keyof Row)[] } {
+function parseParticipants(raw: string): Person[] {
   const lines = raw.replace(/^﻿/, "").split(/\r?\n/).filter((l) => l.trim());
-  if (!lines.length) return { rows: [], columns: [] };
+  if (!lines.length) return [];
   const sep = lines[0].includes("\t") ? "\t" : lines[0].includes(";") && !lines[0].includes(",") ? ";" : ",";
   const first = splitLine(lines[0], sep).map((c) => c.trim());
-  const mapped = first.map(headerField);
-  const hasHeader = mapped.includes("certificateId");
-  const columns = hasHeader ? mapped : first.map((_, i) => FIELDS[i] ?? null);
-  const rows = (hasHeader ? lines.slice(1) : lines)
-    .map((l) => {
-      const cells = splitLine(l, sep);
-      const r: Row = { certificateId: "", name: "", email: "", courseCode: "", courseName: "", issuedOn: "", programDate: "" };
-      columns.forEach((f, i) => {
-        if (f && !r[f]) r[f] = (cells[i] ?? "").trim();
-      });
-      return r;
-    })
-    .filter((r) => r.certificateId || r.name || r.email);
-  return { rows, columns: columns.filter((c): c is keyof Row => !!c) };
+  const hasHeader = first.some((c) => HEADER_WORDS.has(normHead(c)));
+  let nameIdx = 0;
+  let emailIdx = -1;
+  if (hasHeader) {
+    emailIdx = first.findIndex((c) => normHead(c).includes("email") || normHead(c).includes("mail"));
+    nameIdx = first.findIndex((c, i) => i !== emailIdx && normHead(c).includes("name"));
+    if (nameIdx < 0) nameIdx = first.findIndex((_, i) => i !== emailIdx);
+    if (nameIdx < 0) nameIdx = 0;
+  }
+  const out: Person[] = [];
+  for (const line of hasHeader ? lines.slice(1) : lines) {
+    const cells = splitLine(line, sep).map((c) => c.trim());
+    let name = (cells[nameIdx] ?? "").trim();
+    let email = emailIdx >= 0 ? (cells[emailIdx] ?? "").trim() : "";
+    // Without an email column, take any cell that looks like an address as the email.
+    if (!email) email = cells.find((c) => EMAIL_RE.test(c)) ?? "";
+    if (name && name === email) name = cells.find((c) => c && c !== email) ?? "";
+    if (name && !EMAIL_RE.test(name)) out.push({ name, email });
+  }
+  return out;
 }
-
-const TEMPLATE =
-  "Certificate ID,Name,Email,Course code,Course name,Issued on,Programme date\n" +
-  "EDUFSF0101252,Priya S,priya@example.com,FSF0101,Full Stack Foundations,12-03-2025,10-03-2025\n";
 
 // ---------------------------------------------------------------------------
 
@@ -301,9 +287,9 @@ export default function CertificatesPage() {
 
       <CourseInsights insights={insights} />
 
-      <EntryPanel onDone={reload} formats={formats} />
-
       <Templates templates={templates} onChange={loadTemplates} />
+
+      <BulkGenerate templates={templates} onDone={reload} />
 
       <IdFormats formats={formats} onChange={loadFormats} />
 
@@ -409,39 +395,247 @@ export default function CertificatesPage() {
 }
 
 // ---------------------------------------------------------------------------
+// Bulk certificate generation (the structured wizard)
+// ---------------------------------------------------------------------------
+
+function StepCard({ num, title, hint, children }: { num: number; title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-neutral-200 p-4">
+      <div className="flex items-baseline gap-3">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#ff5e00] text-xs font-semibold text-white">{num}</span>
+        <div>
+          <h3 className="text-sm font-semibold tracking-tight">{title}</h3>
+          {hint && <p className="text-xs text-neutral-400">{hint}</p>}
+        </div>
+      </div>
+      <div className="mt-3 sm:pl-9">{children}</div>
+    </div>
+  );
+}
 
 /**
- * Add participants one of two ways, switched with a segmented control:
- * "Add one" (a single certificate) or "Bulk upload" (many at once — paste / CSV
- * / Excel, or a typed table). Both create certificates through the same path,
- * so a bulk-made certificate behaves exactly like one added on its own.
+ * The admin picks an uploaded template, enters the course name and a base
+ * certificate ID, uploads a file of participant names, enters the two dates,
+ * and clicks Generate — the backend creates and renders one certificate per
+ * participant with a unique ID, saved into the certificate records.
  */
-function EntryPanel({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
-  const [mode, setMode] = useState<"bulk" | "one">("bulk");
+function BulkGenerate({ templates, onDone }: { templates: Template[]; onDone: () => void }) {
+  const [templateId, setTemplateId] = useState("");
+  const [courseName, setCourseName] = useState("");
+  const [certId, setCertId] = useState("");
+  const [issuedOn, setIssuedOn] = useState("");
+  const [programDate, setProgramDate] = useState("");
+  const [raw, setRaw] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<{ generated: number; total: number; duplicatesSkipped: number; errorCount: number; errors: string[] } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const people = useMemo(() => parseParticipants(raw), [raw]);
+  const idBase = certId.trim() ? certId.trim().toUpperCase().replace(/\s+/g, "") : "EDUFSF0101";
+  const ready = !!templateId && courseName.trim().length > 0 && certId.trim().length > 0 && !!issuedOn && !!programDate && people.length > 0;
+
+  const readFile = (f: File | undefined) => {
+    if (!f) return;
+    setError("");
+    setResult(null);
+    if (/\.(xlsx|xlsm|xls)$/i.test(f.name)) {
+      loadXLSX()
+        .then((XLSX) =>
+          f.arrayBuffer().then((buf) => {
+            const wb = XLSX.read(buf, { type: "array", cellDates: true });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            if (!ws) throw new Error("empty");
+            setRaw(XLSX.utils.sheet_to_csv(ws, { FS: "\t", dateNF: "yyyy-mm-dd" }));
+            setFileName(f.name);
+          }),
+        )
+        .catch(() => setError("Couldn't read that Excel file. Save it as CSV (File → Save As → CSV), or paste the names below."));
+      return;
+    }
+    f.text().then((t) => {
+      setRaw(t);
+      setFileName(f.name);
+    });
+  };
+
+  const preview = async () => {
+    if (!templateId) return;
+    setPreviewing(true);
+    setError("");
+    try {
+      const res = await fetch(`${API_URL}/api/cms/admin/certificate-templates/${templateId}/preview`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      if (!res.ok) throw new Error("preview");
+      window.open(URL.createObjectURL(await res.blob()), "_blank");
+    } catch {
+      setError("Couldn't open a preview for that template.");
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const generate = async () => {
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      const r = await api<{ data: { generated: number; total: number; duplicatesSkipped: number; errorCount: number; errors: string[] } }>(
+        "/api/cms/admin/certificates/bulk-generate",
+        json("POST", { templateId, courseName, certificateId: certId, issuedOn, programDate, participants: people }),
+      );
+      setResult(r.data);
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="mt-4">
-      <div className="mb-3 flex items-center gap-3">
-        <Segmented
-          label="Add participants"
-          value={mode}
-          onChange={(v) => setMode(v as "bulk" | "one")}
-          options={[
-            { value: "bulk", label: "Bulk upload" },
-            { value: "one", label: "Add one" },
-          ]}
-        />
-        <span className="hidden text-sm text-neutral-400 sm:inline">
-          {mode === "bulk" ? "Add many at once — paste, CSV/Excel, or type a table." : "Add a single certificate."}
-        </span>
+    <section className={cx(SURFACE, "mt-4")}>
+      <h2 className="text-lg font-semibold tracking-tight">Bulk certificate generation</h2>
+      <p className="mt-1 text-sm text-neutral-500">
+        Choose a template, enter the course details and dates, upload a file of participant names, then generate one certificate per participant. Each certificate gets a unique ID based on the one you enter.
+      </p>
+
+      <div className="mt-4 space-y-3">
+        <StepCard num={1} title="Choose certificate template" hint="Pick an uploaded template and preview how it looks.">
+          {templates.length === 0 ? (
+            <Notice tone="info">No templates yet — upload one in the Certificate template section above.</Notice>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={templateId} onChange={(e) => setTemplateId(e.target.value)} aria-label="Certificate template" className={cx(inputClass, "sm:w-72")}>
+                <option value="">Select a template…</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <Button variant="secondary" disabled={!templateId || previewing} onClick={preview}>
+                {previewing ? "Opening…" : "Preview"}
+              </Button>
+            </div>
+          )}
+        </StepCard>
+
+        <StepCard num={2} title="Enter course details">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-sm text-neutral-500">
+              <span>Course name *</span>
+              <input value={courseName} onChange={(e) => setCourseName(e.target.value)} placeholder="e.g. Full Stack Foundations" aria-label="Course name" className={inputClass} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm text-neutral-500">
+              <span>Certificate ID *</span>
+              <input value={certId} onChange={(e) => setCertId(e.target.value)} placeholder="e.g. EDUFSF0101" aria-label="Certificate ID" className={cx(inputClass, "uppercase placeholder:normal-case")} />
+              <span className="text-xs text-neutral-400">Used as the base — each participant gets a unique ID like {idBase}-0001, {idBase}-0002…</span>
+            </label>
+          </div>
+        </StepCard>
+
+        <StepCard num={3} title="Upload participant names" hint="CSV, XLS or XLSX. Name is required; email is optional.">
+          <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); readFile(e.dataTransfer.files[0]); }}>
+            <input ref={fileRef} type="file" accept=".csv,.txt,.tsv,.xls,.xlsx,text/csv" className="hidden" onChange={(e) => { readFile(e.target.files?.[0]); e.target.value = ""; }} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={() => fileRef.current?.click()}>
+                Choose CSV / Excel file
+              </Button>
+              {fileName && <span className="text-sm text-neutral-500">{fileName}</span>}
+              {raw && (
+                <Button variant="ghost" onClick={() => { setRaw(""); setFileName(""); }}>
+                  Clear
+                </Button>
+              )}
+            </div>
+            <p className="mt-2 text-xs text-neutral-400">Or paste names below — one per line, or a Name / Email sheet.</p>
+            <textarea value={raw} onChange={(e) => { setRaw(e.target.value); setFileName(""); }} rows={4} spellCheck={false} placeholder={"Asha Rao\nPriya S\nAravind Kumar"} aria-label="Participant names" className={cx(inputClass, "mt-1 font-mono text-xs leading-5")} />
+          </div>
+          {people.length > 0 && (
+            <div className="mt-3 rounded-2xl bg-[#f7f7f9] p-4">
+              <p className="text-sm">
+                <b>{n(people.length)}</b> participant{people.length === 1 ? "" : "s"} found
+              </p>
+              <div className="mt-2 max-h-48 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-neutral-400">
+                      <th className="py-1 pr-3 font-semibold">#</th>
+                      <th className="py-1 pr-3 font-semibold">Name</th>
+                      <th className="py-1 font-semibold">Email</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {people.slice(0, 50).map((p, i) => (
+                      <tr key={i} className="border-t border-neutral-200/70">
+                        <td className="py-1 pr-3 text-neutral-400">{i + 1}</td>
+                        <td className="py-1 pr-3">{p.name}</td>
+                        <td className="py-1 text-neutral-500">{p.email || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {people.length > 50 && <p className="mt-1 text-xs text-neutral-400">and {n(people.length - 50)} more…</p>}
+              </div>
+            </div>
+          )}
+          {raw.trim() && people.length === 0 && (
+            <div className="mt-3">
+              <Notice tone="error">No names found. Put one name per line, or include a Name column.</Notice>
+            </div>
+          )}
+        </StepCard>
+
+        <StepCard num={4} title="Enter dates">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-sm text-neutral-500">
+              <span>Issued date *</span>
+              <input type="date" value={issuedOn} onChange={(e) => setIssuedOn(e.target.value)} aria-label="Issued date" className={inputClass} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm text-neutral-500">
+              <span>Programme date *</span>
+              <input type="date" value={programDate} onChange={(e) => setProgramDate(e.target.value)} aria-label="Programme date" className={inputClass} />
+            </label>
+          </div>
+        </StepCard>
       </div>
-      {mode === "one" ? (
-        <div className="max-w-xl">
-          <AddOne onDone={onDone} formats={formats} />
+
+      {error && (
+        <div className="mt-4">
+          <Notice tone="error">{error}</Notice>
         </div>
-      ) : (
-        <Upload onDone={onDone} formats={formats} />
       )}
-    </div>
+      {result && (
+        <div className="mt-4">
+          <Notice tone={result.errorCount ? "info" : "success"}>
+            Generated {n(result.generated)} certificate{result.generated === 1 ? "" : "s"}
+            {result.duplicatesSkipped ? ` · ${n(result.duplicatesSkipped)} duplicate name${result.duplicatesSkipped === 1 ? "" : "s"} skipped` : ""}
+            {result.errorCount ? ` · ${n(result.errorCount)} failed` : ""}. Saved below in All certificates.
+          </Notice>
+          {result.errors.length > 0 && (
+            <ul className="mt-2 max-h-40 overflow-y-auto rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-700">
+              {result.errors.map((e, i) => (
+                <li key={i} className="py-0.5">{e}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-neutral-100 pt-4">
+        <Button disabled={busy || !ready} onClick={generate}>
+          {busy ? "Generating…" : `Generate certificates${people.length ? ` (${n(people.length)})` : ""}`}
+        </Button>
+        {!ready && !busy && <span className="text-xs text-neutral-400">Choose a template, enter course name, certificate ID, both dates, and add at least one name.</span>}
+      </div>
+    </section>
   );
 }
 
@@ -459,406 +653,6 @@ function loadXLSX(): Promise<any> {
     document.head.appendChild(s);
   });
   return w.__xlsxLoading;
-}
-
-
-function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
-  const [mode, setMode] = useState<"paste" | "type">("paste");
-  const [raw, setRaw] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [existing, setExisting] = useState<"skip" | "update">("skip");
-  const [autoType, setAutoType] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<ImportResult | null>(null);
-  const [error, setError] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [tableRows, setTableRows] = useState<Row[]>(() => [{ ...EMPTY }, { ...EMPTY }, { ...EMPTY }]);
-
-  const parsed = useMemo(() => parseSheet(raw), [raw]);
-  const typedRows = tableRows.filter((r) => r.name.trim() || r.email.trim() || r.certificateId.trim());
-  const incompleteTyped = typedRows.filter((r) => rowMissing(r).length > 0);
-  // Rows parsed from a pasted sheet / CSV / Excel that are missing a required field.
-  const invalidParsed = parsed.rows.map((r, i) => ({ i, miss: rowMissing(r) })).filter((x) => x.miss.length > 0);
-
-  const readFile = (f: File | undefined) => {
-    if (!f) return;
-    setResult(null);
-    setError("");
-    if (/\.(xlsx|xlsm|xls)$/i.test(f.name)) {
-      loadXLSX()
-        .then((XLSX) =>
-          f.arrayBuffer().then((buf) => {
-            const wb = XLSX.read(buf, { type: "array", cellDates: true });
-            const ws = wb.Sheets[wb.SheetNames[0]];
-            if (!ws) throw new Error("empty");
-            setRaw(XLSX.utils.sheet_to_csv(ws, { FS: "\t", dateNF: "yyyy-mm-dd" }));
-            setFileName(f.name);
-          }),
-        )
-        .catch(() => setError("Couldn't read that Excel file. Save it as CSV (File → Save As → CSV), or copy the cells and paste them below."));
-      return;
-    }
-    f.text().then((t) => {
-      setRaw(t);
-      setFileName(f.name);
-    });
-  };
-
-  const submit = async (rows: object[], onSuccess: () => void) => {
-    setBusy(true);
-    setError("");
-    setResult(null);
-    try {
-      const r = await api<{ data: ImportResult }>("/api/cms/admin/certificates/import", json("POST", { rows, existing, programType: autoType }));
-      setResult(r.data);
-      if (r.data.errorCount === 0) onSuccess();
-      onDone();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const upload = () =>
-    submit(parsed.rows, () => {
-      setRaw("");
-      setFileName("");
-    });
-  const saveTable = () => submit(typedRows, () => setTableRows([{ ...EMPTY }, { ...EMPTY }, { ...EMPTY }]));
-  const setCell = (i: number, k: keyof Row, v: string) => setTableRows((xs) => xs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
-
-  const template = `data:text/csv;charset=utf-8,${encodeURIComponent(TEMPLATE)}`;
-
-  return (
-    <section className={SURFACE}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">Bulk upload — add many students</h2>
-        <a href={template} download="certificates-template.csv" className="text-sm font-medium text-[#c74a00] hover:underline">
-          Download template
-        </a>
-      </div>
-      <p className="mt-1 text-sm text-neutral-500">
-        Add students two ways: <b>Paste / CSV</b> if you already have a sheet (CSV or <b>Excel .xlsx</b>, or paste rows), or <b>Type rows</b> to enter them by hand. <b>All fields are required except email</b> — Name, Course code, Course / programme name, Issued on and Programme date. Certificate ID is optional (leave blank to auto-generate; pick a programme type). Saving creates the certificates; each row then has a <b>Preview</b> button and an Edit.
-      </p>
-
-      <div className="mt-3">
-        <Segmented
-          label="How to add"
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "paste", label: "Paste / CSV" },
-            { value: "type", label: "Type rows" },
-          ]}
-        />
-      </div>
-
-      {mode === "type" && (
-        <div className="mt-4 space-y-3">
-          {tableRows.map((r, i) => (
-            <div key={i} className="rounded-2xl border border-neutral-200 p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-neutral-500">Student {i + 1}</span>
-                {tableRows.length > 1 && (
-                  <button type="button" onClick={() => setTableRows((xs) => xs.filter((_, j) => j !== i))} aria-label={`Remove student ${i + 1}`} className="rounded-full px-2 py-1 text-xs font-medium text-neutral-400 hover:bg-neutral-100 hover:text-red-600">
-                    Remove
-                  </button>
-                )}
-              </div>
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <input value={r.name} onChange={(e) => setCell(i, "name", e.target.value)} placeholder="Name on the certificate *" aria-label={`Name, student ${i + 1}`} className={inputClass} />
-                <input type="email" value={r.email} onChange={(e) => setCell(i, "email", e.target.value)} placeholder="Participant email (optional, for sending)" aria-label={`Participant email, student ${i + 1}`} className={inputClass} />
-                <input value={r.courseCode} onChange={(e) => setCell(i, "courseCode", e.target.value)} placeholder="Course code, e.g. FSF0101 *" aria-label={`Course code, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case")} />
-                <input value={r.courseName} onChange={(e) => setCell(i, "courseName", e.target.value)} placeholder="Programme name *" aria-label={`Programme name, student ${i + 1}`} className={inputClass} />
-                <label className="flex items-center gap-3 text-sm text-neutral-500">
-                  <span className="shrink-0 w-24">Issued on *</span>
-                  <input type="date" value={r.issuedOn} onChange={(e) => setCell(i, "issuedOn", e.target.value)} aria-label={`Issued on, student ${i + 1}`} className={inputClass} />
-                </label>
-                <label className="flex items-center gap-3 text-sm text-neutral-500">
-                  <span className="shrink-0 w-24">Programme date *</span>
-                  <input type="date" value={r.programDate} onChange={(e) => setCell(i, "programDate", e.target.value)} aria-label={`Programme date, student ${i + 1}`} className={inputClass} />
-                </label>
-                <input value={r.certificateId} onChange={(e) => setCell(i, "certificateId", e.target.value)} placeholder="Certificate ID (optional — auto-generated)" aria-label={`Certificate ID, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case sm:col-span-2")} />
-                {rowMissing(r).length > 0 && (r.name.trim() || r.email.trim() || r.certificateId.trim()) && (
-                  <p className="text-xs text-amber-600 sm:col-span-2">Missing: {missingLabels(r)}.</p>
-                )}
-              </div>
-            </div>
-          ))}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button variant="ghost" onClick={() => setTableRows((xs) => [...xs, { ...EMPTY }])}>
-              + Add student
-            </Button>
-            {formats.length > 0 && (
-              <label className="flex items-center gap-2 text-sm text-neutral-600">
-                <span className="shrink-0">Auto-ID type</span>
-                <select value={autoType} onChange={(e) => setAutoType(e.target.value)} aria-label="Generate IDs for type" className={cx(inputClass, "py-1.5 sm:w-56")}>
-                  <option value="">None (type the ID)</option>
-                  {formats.map((f) => (
-                    <option key={f.key} value={f.key}>
-                      {f.label} — next {f.nextId}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <Button className="sm:ml-auto" disabled={busy || typedRows.length === 0 || incompleteTyped.length > 0} onClick={saveTable}>
-              {busy ? "Saving…" : `Save ${n(typedRows.length)} student${typedRows.length === 1 ? "" : "s"}`}
-            </Button>
-          </div>
-          <p className="text-xs text-neutral-400">
-            All fields except email are required (marked <b>*</b>). Leave Certificate ID blank and pick an Auto-ID type to generate IDs. Empty students are ignored.
-            {incompleteTyped.length > 0 && <span className="text-amber-600"> {n(incompleteTyped.length)} student{incompleteTyped.length === 1 ? "" : "s"} still missing required fields.</span>}
-          </p>
-        </div>
-      )}
-
-      {mode === "paste" && (
-      <>
-      <div
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          readFile(e.dataTransfer.files[0]);
-        }}
-        className="mt-4"
-      >
-        <textarea
-          value={raw}
-          onChange={(e) => {
-            setRaw(e.target.value);
-            setFileName("");
-            setResult(null);
-          }}
-          rows={6}
-          spellCheck={false}
-          placeholder={"Certificate ID\tName\tEmail\tCourse code\tCourse name\tIssued on\tProgramme date\nEDUFSF0101252\tPriya S\tpriya@example.com\tFSF0101\tFull Stack Foundations\t12-03-2025\t10-03-2025"}
-          aria-label="Certificate rows"
-          className={cx(inputClass, "font-mono text-xs leading-5")}
-        />
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <input ref={fileRef} type="file" accept=".csv,.txt,.tsv,.xls,.xlsx,text/csv" className="hidden" onChange={(e) => (readFile(e.target.files?.[0]), (e.target.value = ""))} />
-        <Button variant="secondary" onClick={() => fileRef.current?.click()}>
-          Choose CSV / Excel file
-        </Button>
-        {fileName && <span className="text-sm text-neutral-500">{fileName}</span>}
-        {raw && (
-          <Button variant="ghost" onClick={() => (setRaw(""), setFileName(""), setResult(null))}>
-            Clear
-          </Button>
-        )}
-      </div>
-
-      {parsed.rows.length > 0 && (
-        <div className="mt-4 rounded-2xl bg-[#f7f7f9] p-4">
-          <p className="text-sm">
-            <b>{n(parsed.rows.length)}</b> certificate{parsed.rows.length === 1 ? "" : "s"} found · reading {parsed.columns.map((c) => FIELD_LABEL[c]).join(", ")}
-          </p>
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[520px] text-xs">
-              <thead>
-                <tr className="text-left text-neutral-400">
-                  {parsed.columns.map((c) => (
-                    <th key={c} className="py-1 pr-3 font-semibold">
-                      {FIELD_LABEL[c]}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {parsed.rows.slice(0, 4).map((r, i) => (
-                  <tr key={i} className="border-t border-neutral-200/70">
-                    {parsed.columns.map((c) => (
-                      <td key={c} className="py-1.5 pr-3">
-                        {r[c] || "—"}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {parsed.rows.length > 4 && <p className="mt-1 text-xs text-neutral-400">and {n(parsed.rows.length - 4)} more</p>}
-          </div>
-          {!parsed.columns.includes("certificateId") && formats.length > 0 && (
-            <label className="mt-3 flex flex-col gap-1 text-sm text-neutral-600">
-              <span>No ID column — generate IDs for programme type:</span>
-              <select value={autoType} onChange={(e) => setAutoType(e.target.value)} aria-label="Generate IDs for type" className={cx(inputClass, "sm:w-72")}>
-                <option value="">Choose a programme type…</option>
-                {formats.map((f) => (
-                  <option key={f.key} value={f.key}>
-                    {f.label} — next {f.nextId}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {invalidParsed.length > 0 && (
-            <div className="mt-3">
-              <Notice tone="error">
-                {n(invalidParsed.length)} of {n(parsed.rows.length)} row{parsed.rows.length === 1 ? "" : "s"} are missing required fields (all fields except email are required). Fix them in your sheet and re-upload.
-                {invalidParsed.slice(0, 3).map((x) => (
-                  <span key={x.i} className="mt-1 block text-xs">
-                    Row {x.i + 1}: missing {x.miss.map((f) => FIELD_LABEL[f]).join(", ")}
-                  </span>
-                ))}
-                {invalidParsed.length > 3 && <span className="mt-1 block text-xs">and {n(invalidParsed.length - 3)} more…</span>}
-              </Notice>
-            </div>
-          )}
-          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <Segmented
-              label="IDs already added"
-              value={existing}
-              onChange={setExisting}
-              options={[
-                { value: "skip", label: "Skip IDs already added" },
-                { value: "update", label: "Update them" },
-              ]}
-            />
-            <Button onClick={upload} disabled={busy || invalidParsed.length > 0 || (!parsed.columns.includes("certificateId") && !autoType)}>
-              {busy ? "Uploading…" : `Upload ${n(parsed.rows.length)}`}
-            </Button>
-          </div>
-        </div>
-      )}
-      {raw.trim() && parsed.rows.length === 0 && (
-        <div className="mt-4">
-          <Notice tone="error">No rows found. Include at least a Certificate ID, Name or Email column.</Notice>
-        </div>
-      )}
-      </>
-      )}
-
-      {error && (
-        <div className="mt-4">
-          <Notice tone="error">{error}</Notice>
-        </div>
-      )}
-      {result && (
-        <div className="mt-4 space-y-2">
-          <Notice tone={result.errorCount ? "info" : "success"}>
-            {n(result.added)} added
-            {result.updated ? ` · ${n(result.updated)} updated` : ""}
-            {result.alreadyThere ? ` · ${n(result.alreadyThere)} were already added (skipped)` : ""}
-            {result.repeatedInFile ? ` · ${n(result.repeatedInFile)} repeated in the list` : ""}
-            {result.errorCount ? ` · ${n(result.errorCount)} rows need fixing` : ""}
-          </Notice>
-          {result.errors.length > 0 && (
-            <ul className="max-h-48 overflow-y-auto rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-700">
-              {result.errors.map((e) => (
-                <li key={e.row} className="py-0.5">
-                  Row {e.row}
-                  {e.certificateId ? ` (${e.certificateId})` : ""}: {e.message}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-const EMPTY: Row = { certificateId: "", name: "", email: "", courseCode: "", courseName: "", issuedOn: "", programDate: "" };
-
-function AddOne({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
-  const [f, setF] = useState<Row>(EMPTY);
-  const [auto, setAuto] = useState(false);
-  const [programType, setProgramType] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "success" | "error"; text: string } | null>(null);
-  const set = (k: keyof Row) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
-
-  // Default to auto-generate once formats exist and pick the first type.
-  useEffect(() => {
-    if (formats.length && !programType) {
-      setProgramType(formats[0].key);
-      setAuto(true);
-    }
-  }, [formats, programType]);
-
-  const chosen = formats.find((x) => x.key === programType);
-  const missing = rowMissing(f);
-  const ready = (auto ? !!programType : !!f.certificateId.trim()) && missing.length === 0;
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const body = auto ? { ...f, certificateId: "", programType } : { ...f, programType: "" };
-      const r = await api<{ data: Certificate }>("/api/cms/admin/certificates", json("POST", body));
-      setMsg({ tone: "success", text: `${r.data.certificateId} added.` });
-      setF(EMPTY);
-      onDone();
-    } catch (err) {
-      setMsg({ tone: "error", text: errorText(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form onSubmit={save} className={SURFACE}>
-      <h2 className="text-lg font-semibold tracking-tight">Add one</h2>
-      {formats.length > 0 && (
-        <div className="mt-3">
-          <Segmented
-            label="Certificate ID"
-            value={auto ? "auto" : "manual"}
-            onChange={(v) => setAuto(v === "auto")}
-            options={[
-              { value: "auto", label: "Generate ID" },
-              { value: "manual", label: "Type an ID" },
-            ]}
-          />
-        </div>
-      )}
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-1">
-        {auto && formats.length > 0 ? (
-          <label className="flex flex-col gap-1 text-sm text-neutral-500">
-            <span>Programme type → ID</span>
-            <select value={programType} onChange={(e) => setProgramType(e.target.value)} aria-label="Programme type" className={inputClass}>
-              {formats.map((x) => (
-                <option key={x.key} value={x.key}>
-                  {x.label} — next {x.nextId}
-                </option>
-              ))}
-            </select>
-            {chosen && <span className="text-xs text-neutral-400">This certificate will be {chosen.nextId}.</span>}
-          </label>
-        ) : (
-          <input required={!auto} value={f.certificateId} onChange={set("certificateId")} placeholder="Certificate ID, e.g. EDUFSF0101252" aria-label="Certificate ID" className={cx(inputClass, "uppercase placeholder:normal-case")} />
-        )}
-        <input required value={f.name} onChange={set("name")} placeholder="Name on the certificate *" aria-label="Name" className={inputClass} />
-        <input type="email" value={f.email} onChange={set("email")} placeholder="Participant email (optional, for sending)" aria-label="Participant email" className={inputClass} />
-        <input required value={f.courseCode} onChange={set("courseCode")} placeholder="Course code, e.g. FSF0101 *" aria-label="Course code" className={cx(inputClass, "uppercase placeholder:normal-case")} />
-        <input required value={f.courseName} onChange={set("courseName")} placeholder="Programme name *" aria-label="Programme name" className={inputClass} />
-        <label className="flex items-center gap-3 text-sm text-neutral-500">
-          <span className="shrink-0 w-24">Issued on *</span>
-          <input required type="date" value={f.issuedOn} onChange={set("issuedOn")} aria-label="Issued on" className={inputClass} />
-        </label>
-        <label className="flex items-center gap-3 text-sm text-neutral-500">
-          <span className="shrink-0 w-24">Programme date *</span>
-          <input required type="date" value={f.programDate} onChange={set("programDate")} aria-label="Programme date" className={inputClass} />
-        </label>
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={busy || !ready}>
-          {busy ? "Adding…" : "Add certificate"}
-        </Button>
-        {missing.length > 0 && <span className="text-xs text-neutral-400">Required: {missing.map((f) => FIELD_LABEL[f]).join(", ")}. Email is optional.</span>}
-      </div>
-      {msg && (
-        <div className="mt-3">
-          <Notice tone={msg.tone}>{msg.text}</Notice>
-        </div>
-      )}
-    </form>
-  );
 }
 
 // ---------------------------------------------------------------------------
