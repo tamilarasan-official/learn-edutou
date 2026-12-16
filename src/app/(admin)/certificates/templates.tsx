@@ -21,6 +21,7 @@ export interface Placeholder {
   coverColor?: string;
   coverPad?: number;
   coverH?: number;
+  coverW?: number;
 }
 export interface Template {
   id: string;

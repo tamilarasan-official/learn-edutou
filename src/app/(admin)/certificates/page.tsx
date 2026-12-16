@@ -104,6 +104,11 @@ function splitLine(line: string, sep: string): string[] {
 const FIELDS: (keyof Row)[] = ["certificateId", "name", "email", "courseCode", "courseName", "issuedOn", "programDate"];
 const FIELD_LABEL: Record<keyof Row, string> = { certificateId: "Certificate ID", name: "Name", email: "Email", courseCode: "Course code", courseName: "Programme", issuedOn: "Issued on", programDate: "Programme date" };
 
+// Every field except the email is required when adding certificates.
+const REQUIRED_FIELDS: (keyof Row)[] = ["name", "courseCode", "courseName", "issuedOn", "programDate"];
+const rowMissing = (r: Row): (keyof Row)[] => REQUIRED_FIELDS.filter((f) => !String(r[f] ?? "").trim());
+const missingLabels = (r: Row): string => rowMissing(r).map((f) => FIELD_LABEL[f]).join(", ");
+
 function headerField(h: string): keyof Row | null {
   const s = h.toLowerCase().replace(/[^a-z]/g, "");
   if (!s) return null;
@@ -468,6 +473,9 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
 
   const parsed = useMemo(() => parseSheet(raw), [raw]);
   const typedRows = tableRows.filter((r) => r.name.trim() || r.email.trim() || r.certificateId.trim());
+  const incompleteTyped = typedRows.filter((r) => rowMissing(r).length > 0);
+  // Rows parsed from a pasted sheet / CSV / Excel that are missing a required field.
+  const invalidParsed = parsed.rows.map((r, i) => ({ i, miss: rowMissing(r) })).filter((x) => x.miss.length > 0);
 
   const readFile = (f: File | undefined) => {
     if (!f) return;
@@ -528,7 +536,7 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
         </a>
       </div>
       <p className="mt-1 text-sm text-neutral-500">
-        Add students two ways: <b>Paste / CSV</b> if you already have a sheet (CSV or <b>Excel .xlsx</b>, or paste rows), or <b>Type rows</b> to enter them by hand. Fields: Name, Email, Course code, Course / programme name, Issued on, Programme date — and Certificate ID (leave blank to auto-generate; pick a programme type). Saving creates the certificates; each row then has a <b>Preview</b> button and an Edit.
+        Add students two ways: <b>Paste / CSV</b> if you already have a sheet (CSV or <b>Excel .xlsx</b>, or paste rows), or <b>Type rows</b> to enter them by hand. <b>All fields are required except email</b> — Name, Course code, Course / programme name, Issued on and Programme date. Certificate ID is optional (leave blank to auto-generate; pick a programme type). Saving creates the certificates; each row then has a <b>Preview</b> button and an Edit.
       </p>
 
       <div className="mt-3">
@@ -556,19 +564,22 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
                 )}
               </div>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <input value={r.name} onChange={(e) => setCell(i, "name", e.target.value)} placeholder="Name on the certificate" aria-label={`Name, student ${i + 1}`} className={inputClass} />
-                <input type="email" value={r.email} onChange={(e) => setCell(i, "email", e.target.value)} placeholder="Participant email (for sending)" aria-label={`Participant email, student ${i + 1}`} className={inputClass} />
-                <input value={r.courseCode} onChange={(e) => setCell(i, "courseCode", e.target.value)} placeholder="Course code, e.g. FSF0101" aria-label={`Course code, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case")} />
-                <input value={r.courseName} onChange={(e) => setCell(i, "courseName", e.target.value)} placeholder="Programme name" aria-label={`Programme name, student ${i + 1}`} className={inputClass} />
+                <input value={r.name} onChange={(e) => setCell(i, "name", e.target.value)} placeholder="Name on the certificate *" aria-label={`Name, student ${i + 1}`} className={inputClass} />
+                <input type="email" value={r.email} onChange={(e) => setCell(i, "email", e.target.value)} placeholder="Participant email (optional, for sending)" aria-label={`Participant email, student ${i + 1}`} className={inputClass} />
+                <input value={r.courseCode} onChange={(e) => setCell(i, "courseCode", e.target.value)} placeholder="Course code, e.g. FSF0101 *" aria-label={`Course code, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case")} />
+                <input value={r.courseName} onChange={(e) => setCell(i, "courseName", e.target.value)} placeholder="Programme name *" aria-label={`Programme name, student ${i + 1}`} className={inputClass} />
                 <label className="flex items-center gap-3 text-sm text-neutral-500">
-                  <span className="shrink-0 w-24">Issued on</span>
+                  <span className="shrink-0 w-24">Issued on *</span>
                   <input type="date" value={r.issuedOn} onChange={(e) => setCell(i, "issuedOn", e.target.value)} aria-label={`Issued on, student ${i + 1}`} className={inputClass} />
                 </label>
                 <label className="flex items-center gap-3 text-sm text-neutral-500">
-                  <span className="shrink-0 w-24">Programme date</span>
+                  <span className="shrink-0 w-24">Programme date *</span>
                   <input type="date" value={r.programDate} onChange={(e) => setCell(i, "programDate", e.target.value)} aria-label={`Programme date, student ${i + 1}`} className={inputClass} />
                 </label>
-                <input value={r.certificateId} onChange={(e) => setCell(i, "certificateId", e.target.value)} placeholder="Certificate ID (optional)" aria-label={`Certificate ID, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case sm:col-span-2")} />
+                <input value={r.certificateId} onChange={(e) => setCell(i, "certificateId", e.target.value)} placeholder="Certificate ID (optional — auto-generated)" aria-label={`Certificate ID, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case sm:col-span-2")} />
+                {rowMissing(r).length > 0 && (r.name.trim() || r.email.trim() || r.certificateId.trim()) && (
+                  <p className="text-xs text-amber-600 sm:col-span-2">Missing: {missingLabels(r)}.</p>
+                )}
               </div>
             </div>
           ))}
@@ -589,11 +600,14 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
                 </select>
               </label>
             )}
-            <Button className="sm:ml-auto" disabled={busy || typedRows.length === 0} onClick={saveTable}>
+            <Button className="sm:ml-auto" disabled={busy || typedRows.length === 0 || incompleteTyped.length > 0} onClick={saveTable}>
               {busy ? "Saving…" : `Save ${n(typedRows.length)} student${typedRows.length === 1 ? "" : "s"}`}
             </Button>
           </div>
-          <p className="text-xs text-neutral-400">Leave Certificate ID blank and pick an Auto-ID type to generate IDs. Empty students are ignored.</p>
+          <p className="text-xs text-neutral-400">
+            All fields except email are required (marked <b>*</b>). Leave Certificate ID blank and pick an Auto-ID type to generate IDs. Empty students are ignored.
+            {incompleteTyped.length > 0 && <span className="text-amber-600"> {n(incompleteTyped.length)} student{incompleteTyped.length === 1 ? "" : "s"} still missing required fields.</span>}
+          </p>
         </div>
       )}
 
@@ -678,6 +692,19 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
               </select>
             </label>
           )}
+          {invalidParsed.length > 0 && (
+            <div className="mt-3">
+              <Notice tone="error">
+                {n(invalidParsed.length)} of {n(parsed.rows.length)} row{parsed.rows.length === 1 ? "" : "s"} are missing required fields (all fields except email are required). Fix them in your sheet and re-upload.
+                {invalidParsed.slice(0, 3).map((x) => (
+                  <span key={x.i} className="mt-1 block text-xs">
+                    Row {x.i + 1}: missing {x.miss.map((f) => FIELD_LABEL[f]).join(", ")}
+                  </span>
+                ))}
+                {invalidParsed.length > 3 && <span className="mt-1 block text-xs">and {n(invalidParsed.length - 3)} more…</span>}
+              </Notice>
+            </div>
+          )}
           <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <Segmented
               label="IDs already added"
@@ -688,7 +715,7 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
                 { value: "update", label: "Update them" },
               ]}
             />
-            <Button onClick={upload} disabled={busy || (!parsed.columns.includes("certificateId") && !autoType)}>
+            <Button onClick={upload} disabled={busy || invalidParsed.length > 0 || (!parsed.columns.includes("certificateId") && !autoType)}>
               {busy ? "Uploading…" : `Upload ${n(parsed.rows.length)}`}
             </Button>
           </div>
@@ -751,7 +778,8 @@ function AddOne({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
   }, [formats, programType]);
 
   const chosen = formats.find((x) => x.key === programType);
-  const ready = auto ? !!programType : !!f.certificateId.trim();
+  const missing = rowMissing(f);
+  const ready = (auto ? !!programType : !!f.certificateId.trim()) && missing.length === 0;
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -802,23 +830,24 @@ function AddOne({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
         ) : (
           <input required={!auto} value={f.certificateId} onChange={set("certificateId")} placeholder="Certificate ID, e.g. EDUFSF0101252" aria-label="Certificate ID" className={cx(inputClass, "uppercase placeholder:normal-case")} />
         )}
-        <input value={f.name} onChange={set("name")} placeholder="Name on the certificate" aria-label="Name" className={inputClass} />
-        <input type="email" value={f.email} onChange={set("email")} placeholder="Participant email (for sending)" aria-label="Participant email" className={inputClass} />
-        <input value={f.courseCode} onChange={set("courseCode")} placeholder="Course code, e.g. FSF0101" aria-label="Course code" className={cx(inputClass, "uppercase placeholder:normal-case")} />
-        <input value={f.courseName} onChange={set("courseName")} placeholder="Programme name" aria-label="Programme name" className={inputClass} />
+        <input required value={f.name} onChange={set("name")} placeholder="Name on the certificate *" aria-label="Name" className={inputClass} />
+        <input type="email" value={f.email} onChange={set("email")} placeholder="Participant email (optional, for sending)" aria-label="Participant email" className={inputClass} />
+        <input required value={f.courseCode} onChange={set("courseCode")} placeholder="Course code, e.g. FSF0101 *" aria-label="Course code" className={cx(inputClass, "uppercase placeholder:normal-case")} />
+        <input required value={f.courseName} onChange={set("courseName")} placeholder="Programme name *" aria-label="Programme name" className={inputClass} />
         <label className="flex items-center gap-3 text-sm text-neutral-500">
-          <span className="shrink-0 w-24">Issued on</span>
-          <input type="date" value={f.issuedOn} onChange={set("issuedOn")} aria-label="Issued on" className={inputClass} />
+          <span className="shrink-0 w-24">Issued on *</span>
+          <input required type="date" value={f.issuedOn} onChange={set("issuedOn")} aria-label="Issued on" className={inputClass} />
         </label>
         <label className="flex items-center gap-3 text-sm text-neutral-500">
-          <span className="shrink-0 w-24">Programme date</span>
-          <input type="date" value={f.programDate} onChange={set("programDate")} aria-label="Programme date" className={inputClass} />
+          <span className="shrink-0 w-24">Programme date *</span>
+          <input required type="date" value={f.programDate} onChange={set("programDate")} aria-label="Programme date" className={inputClass} />
         </label>
       </div>
-      <div className="mt-4 flex items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={busy || !ready}>
           {busy ? "Adding…" : "Add certificate"}
         </Button>
+        {missing.length > 0 && <span className="text-xs text-neutral-400">Required: {missing.map((f) => FIELD_LABEL[f]).join(", ")}. Email is optional.</span>}
       </div>
       {msg && (
         <div className="mt-3">
