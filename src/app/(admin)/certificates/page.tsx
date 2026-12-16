@@ -228,6 +228,25 @@ export default function CertificatesPage() {
     }
   };
 
+  // Shown certificates that can be emailed: generated, with an address.
+  const emailableAll = (rows ?? []).filter((r) => r.hasPdf && r.participantEmail);
+  const emailable = { all: emailableAll, unsent: emailableAll.filter((r) => r.emailStatus !== "sent" && r.emailStatus !== "pending") };
+
+  const emailShown = async (targets: Certificate[], resend: boolean) => {
+    if (!targets.length) return;
+    const what = resend ? `Resend the certificate email to all ${n(targets.length)} shown participants (including those already sent)?` : `Email ${n(targets.length)} participant${targets.length === 1 ? "" : "s"} their private certificate link?`;
+    if (!window.confirm(`${what}\n\nEach person gets a link that opens only their own certificate. Certificates are published so the links work.`)) return;
+    setBulk({ busy: "mail" });
+    try {
+      const r = await api<{ data: { queued: number; skippedCount: number } }>("/api/cms/admin/certificates/email-batch", json("POST", { ids: targets.map((t) => t.id), attach: false }));
+      setBulk({ msg: `Queued ${n(r.data.queued)} email${r.data.queued === 1 ? "" : "s"}${r.data.skippedCount ? ` · ${n(r.data.skippedCount)} skipped` : ""}. Status updates below in a few seconds.` });
+      reload();
+      setTimeout(reload, 5000);
+    } catch (e) {
+      setBulk({ msg: errorText(e) });
+    }
+  };
+
   const downloadZip = async () => {
     const ids = (rows ?? []).filter((r) => r.hasPdf).map((r) => r.id);
     if (!ids.length) {
@@ -346,6 +365,12 @@ export default function CertificatesPage() {
             <Button variant="ghost" disabled={!!bulk.busy} onClick={downloadZip}>
               {bulk.busy === "zip" ? "Zipping…" : "Download shown (ZIP)"}
             </Button>
+            <Button variant="ghost" disabled={!!bulk.busy || emailable.unsent.length === 0} onClick={() => emailShown(emailable.unsent, false)}>
+              {bulk.busy === "mail" ? "Sending…" : `Email unsent (${n(emailable.unsent.length)})`}
+            </Button>
+            <Button variant="ghost" disabled={!!bulk.busy || emailable.all.length === 0} onClick={() => emailShown(emailable.all, true)}>
+              {`Resend all shown (${n(emailable.all.length)})`}
+            </Button>
           </div>
           {bulk.msg && <span className="text-sm text-neutral-500 sm:ml-auto">{bulk.msg}</span>}
         </div>
@@ -367,6 +392,7 @@ export default function CertificatesPage() {
                     <th className="px-3 py-2 font-semibold">Checked</th>
                     <th className="px-3 py-2 font-semibold">Status</th>
                     <th className="px-3 py-2 font-semibold">File</th>
+                    <th className="px-3 py-2 font-semibold">Email</th>
                     <th className="py-2 pl-3" />
                   </tr>
                 </thead>
@@ -389,7 +415,7 @@ export default function CertificatesPage() {
       </section>
 
       {/* Deploy marker: if you can see this line, the Admin is running the latest build. */}
-      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: exact template sizes · 2026-12-17c</p>
+      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: email status + resend · 2026-12-17d</p>
     </>
   );
 }
@@ -448,7 +474,9 @@ function BulkGenerate({
   const [busy, setBusy] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<{ generated: number; total: number; duplicatesSkipped: number; errorCount: number; errors: string[] } | null>(null);
+  const [result, setResult] = useState<{ generated: number; emailed?: number; noEmail?: number; total: number; duplicatesSkipped: number; errorCount: number; errors: string[] } | null>(null);
+  // Off by default so test runs never email real people.
+  const [sendEmail, setSendEmail] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const people = useMemo(() => parseParticipants(raw), [raw]);
@@ -519,6 +547,7 @@ function BulkGenerate({
           certificateId: formats.length > 0 ? "" : certId,
           description: description.trim(),
           nameScale,
+          sendEmail,
           issuedOn,
           programDate,
           participants: people,
@@ -726,6 +755,8 @@ function BulkGenerate({
         <div className="mt-4">
           <Notice tone={result.errorCount ? "info" : "success"}>
             Generated {n(result.generated)} certificate{result.generated === 1 ? "" : "s"}
+            {result.emailed ? ` · emailed ${n(result.emailed)}` : ""}
+            {result.noEmail ? ` · ${n(result.noEmail)} had no email` : ""}
             {result.duplicatesSkipped ? ` · ${n(result.duplicatesSkipped)} duplicate name${result.duplicatesSkipped === 1 ? "" : "s"} skipped` : ""}
             {result.errorCount ? ` · ${n(result.errorCount)} failed` : ""}. Saved below in All certificates.
           </Notice>
@@ -740,8 +771,17 @@ function BulkGenerate({
       )}
 
       <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-neutral-100 pt-4">
-        <Button disabled={busy || !ready} onClick={generate}>
-          {busy ? "Generating…" : `Generate certificates${people.length ? ` (${n(people.length)})` : ""}`}
+        <label className="flex w-full items-start gap-2 text-sm text-neutral-600">
+          <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} className="mt-0.5 accent-[#ff5e00]" />
+          <span>
+            Email each participant their certificate link right after generating
+            <span className="block text-xs text-neutral-400">
+              Each person gets a private link that opens only their own certificate. Only rows with an email are sent ({n(people.filter((p) => p.email).length)} of {n(people.length)}).
+            </span>
+          </span>
+        </label>
+        <Button disabled={busy || !ready} onClick={() => (sendEmail ? window.confirm(`Generate ${n(people.length)} certificates and email ${n(people.filter((p) => p.email).length)} participants?`) && generate() : generate())}>
+          {busy ? "Generating…" : `${sendEmail ? "Generate & email" : "Generate certificates"}${people.length ? ` (${n(people.length)})` : ""}`}
         </Button>
         {!ready && !busy && <span className="text-xs text-neutral-400">Choose a template, pick a course and certificate ID, both dates, and add at least one name.</span>}
       </div>
@@ -981,7 +1021,8 @@ function CertRow({ c, templateId, onChanged, onError }: { c: Certificate; templa
   };
   const put = (body: Partial<Row> | { status?: "valid" | "revoked"; published?: boolean }) => run(() => api(`/api/cms/admin/certificates/${c.id}`, json("PUT", body)));
   const generate = () => run(() => api(`/api/cms/admin/certificates/${c.id}/generate`, json("POST", { templateId: templateId || undefined })));
-  const emailIt = (attach: boolean) => run(() => api(`/api/cms/admin/certificates/${c.id}/email`, json("POST", { attach })));
+  const emailIt = (attach: boolean) =>
+    run(() => api(`/api/cms/admin/certificates/${c.id}/email`, json("POST", { attach }))).then(() => setTimeout(onChanged, 5000));
   const openPdf = () => window.open(`${API_URL}/api/cms/admin/certificates/${c.id}/pdf`, "_blank");
   const preview = () => window.open(`${API_URL}/api/cms/admin/certificates/${c.id}/preview${templateId ? `?templateId=${templateId}` : ""}`, "_blank");
 
@@ -1052,10 +1093,20 @@ function CertRow({ c, templateId, onChanged, onError }: { c: Certificate; templa
         <div className="flex flex-wrap gap-1">
           {c.hasPdf ? <Badge tone="blue">PDF</Badge> : <span className="text-xs text-neutral-300">—</span>}
           {c.published && <Badge tone="green">Live</Badge>}
-          {c.emailStatus === "sent" && <Badge tone="brand">Emailed</Badge>}
-          {c.emailStatus === "pending" && <Badge tone="amber">Sending</Badge>}
-          {c.emailStatus === "failed" && <Badge tone="red">Email failed</Badge>}
         </div>
+      </td>
+      <td className="whitespace-nowrap px-3 py-3" title={c.participantEmail || "No email address — use Edit to add one"}>
+        {!c.participantEmail ? (
+          <span className="text-xs text-neutral-300">No email</span>
+        ) : c.emailStatus === "sent" ? (
+          <Badge tone="green">Sent ✓</Badge>
+        ) : c.emailStatus === "pending" ? (
+          <Badge tone="amber">Sending…</Badge>
+        ) : c.emailStatus === "failed" ? (
+          <Badge tone="red">Failed</Badge>
+        ) : (
+          <span className="text-xs text-neutral-400">Not sent</span>
+        )}
       </td>
       <td className="whitespace-nowrap py-3 pl-3 text-right">
         <Button size="sm" variant="ghost" disabled={busy} onClick={preview} title="See this certificate on the selected template without saving">
@@ -1082,9 +1133,15 @@ function CertRow({ c, templateId, onChanged, onError }: { c: Certificate; templa
                 Unpublish
               </Button>
             )}
-            {c.participantEmail && c.published && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => emailIt(window.confirm("Attach the PDF to the email? OK = attach, Cancel = link only."))}>
-                Email
+            {c.participantEmail && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || c.emailStatus === "pending"}
+                title={`Email ${c.participantEmail} their private download link (publishes the certificate)`}
+                onClick={() => (c.emailStatus === "sent" ? window.confirm(`Resend the certificate email to ${c.participantEmail}?`) && emailIt(false) : emailIt(false))}
+              >
+                {c.emailStatus === "sent" || c.emailStatus === "failed" ? "Resend" : "Email"}
               </Button>
             )}
           </>
