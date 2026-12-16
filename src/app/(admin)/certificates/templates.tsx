@@ -16,6 +16,9 @@ export interface Placeholder {
   color: string;
   bold: boolean;
   fit?: boolean;
+  cover?: boolean;
+  coverColor?: string;
+  coverPad?: number;
 }
 export interface Template {
   id: string;
@@ -44,7 +47,7 @@ const SAMPLE: Record<Field, string> = {
   issue_date: "12 December 2026",
 };
 const ALL_FIELDS: Field[] = ["name", "program", "course_code", "program_date", "certificate_id", "issue_date"];
-const newPlaceholder = (field: Field): Placeholder => ({ field, xPct: 0.5, yPct: 0.5, sizePct: 0.05, align: "center", color: "#111111", bold: field === "name", fit: true });
+const newPlaceholder = (field: Field): Placeholder => ({ field, xPct: 0.5, yPct: 0.5, sizePct: 0.05, align: "center", color: "#111111", bold: field === "name", fit: true, cover: false, coverColor: "#000000", coverPad: 0 });
 
 // Font size shown as a friendly 1–10 scale that maps to a fraction of the certificate height.
 const SIZE_MIN = 0.02;
@@ -280,6 +283,8 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
                       fontFamily: "Helvetica, Arial, sans-serif",
                       lineHeight: 1,
                       whiteSpace: "nowrap",
+                      backgroundColor: p.cover ? p.coverColor ?? "#000000" : "transparent",
+                      padding: p.cover ? `0.35em calc(0.3em + ${(p.coverPad ?? 0) * 50}cqw)` : "0",
                     }}
                   >
                     {SAMPLE[p.field]}
@@ -343,6 +348,22 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
                   Shrink to fit
                   <input type="checkbox" checked={current.fit !== false} onChange={(e) => patch({ fit: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
                 </label>
+                <label className="flex items-center justify-between gap-2" title="Paint a box behind the text to hide placeholder text printed into the template (e.g. a baked-in NAME).">
+                  Cover behind
+                  <input type="checkbox" checked={!!current.cover} onChange={(e) => patch({ cover: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
+                </label>
+                {current.cover && (
+                  <>
+                    <label className="flex items-center justify-between gap-2">
+                      Cover colour
+                      <input type="color" value={current.coverColor ?? "#000000"} onChange={(e) => patch({ coverColor: e.target.value })} className="h-7 w-10 rounded" />
+                    </label>
+                    <label className="flex items-center justify-between gap-2" title="Widen the cover box to hide a longer baked-in label.">
+                      Cover width
+                      <input type="range" min={0} max={40} value={Math.round((current.coverPad ?? 0) * 100)} onChange={(e) => patch({ coverPad: Number(e.target.value) / 100 })} />
+                    </label>
+                  </>
+                )}
                 <Button size="sm" variant="danger" onClick={removeCurrent}>
                   Remove field
                 </Button>

@@ -405,7 +405,18 @@ export default function CertificatesPage() {
 
 // ---------------------------------------------------------------------------
 
+const TABLE_COLS: { key: keyof Row; label: string; type?: string; w: string }[] = [
+  { key: "name", label: "Name", w: "min-w-[130px]" },
+  { key: "email", label: "Email", type: "email", w: "min-w-[150px]" },
+  { key: "courseCode", label: "Course code", w: "min-w-[100px]" },
+  { key: "courseName", label: "Course / programme name", w: "min-w-[160px]" },
+  { key: "issuedOn", label: "Issued on", type: "date", w: "min-w-[140px]" },
+  { key: "programDate", label: "Programme date", type: "date", w: "min-w-[140px]" },
+  { key: "certificateId", label: "Certificate ID (optional)", w: "min-w-[130px]" },
+];
+
 function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
+  const [mode, setMode] = useState<"paste" | "type">("paste");
   const [raw, setRaw] = useState("");
   const [fileName, setFileName] = useState("");
   const [existing, setExisting] = useState<"skip" | "update">("skip");
@@ -414,8 +425,10 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [tableRows, setTableRows] = useState<Row[]>(() => [{ ...EMPTY }, { ...EMPTY }, { ...EMPTY }]);
 
   const parsed = useMemo(() => parseSheet(raw), [raw]);
+  const typedRows = tableRows.filter((r) => r.name.trim() || r.email.trim() || r.certificateId.trim());
 
   const readFile = (f: File | undefined) => {
     if (!f) return;
@@ -431,17 +444,14 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
     });
   };
 
-  const upload = async () => {
+  const submit = async (rows: object[], onSuccess: () => void) => {
     setBusy(true);
     setError("");
     setResult(null);
     try {
-      const r = await api<{ data: ImportResult }>("/api/cms/admin/certificates/import", json("POST", { rows: parsed.rows, existing, programType: autoType }));
+      const r = await api<{ data: ImportResult }>("/api/cms/admin/certificates/import", json("POST", { rows, existing, programType: autoType }));
       setResult(r.data);
-      if (r.data.errorCount === 0) {
-        setRaw("");
-        setFileName("");
-      }
+      if (r.data.errorCount === 0) onSuccess();
       onDone();
     } catch (e) {
       setError(errorText(e));
@@ -449,6 +459,14 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
       setBusy(false);
     }
   };
+
+  const upload = () =>
+    submit(parsed.rows, () => {
+      setRaw("");
+      setFileName("");
+    });
+  const saveTable = () => submit(typedRows, () => setTableRows([{ ...EMPTY }, { ...EMPTY }, { ...EMPTY }]));
+  const setCell = (i: number, k: keyof Row, v: string) => setTableRows((xs) => xs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
 
   const template = `data:text/csv;charset=utf-8,${encodeURIComponent(TEMPLATE)}`;
 
@@ -461,9 +479,88 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
         </a>
       </div>
       <p className="mt-1 text-sm text-neutral-500">
-        Choose a CSV file, or copy the rows from Excel / Google Sheets and paste them here. Columns (any order): <b>Certificate ID</b>, Name, Email, Course code, Course name, Issued on, Programme date. Leave the ID blank to auto-generate it — pick a programme type below. After uploading, each row has a <b>Preview</b> button, or Edit to fill anything by hand.
+        Add students two ways: <b>Paste / CSV</b> if you already have a sheet, or <b>Type rows</b> to enter them by hand. Fields: Name, Email, Course code, Course / programme name, Issued on, Programme date — and Certificate ID (leave blank to auto-generate; pick a programme type). Saving creates the certificates; each row then has a <b>Preview</b> button and an Edit.
       </p>
 
+      <div className="mt-3">
+        <Segmented
+          label="How to add"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "paste", label: "Paste / CSV" },
+            { value: "type", label: "Type rows" },
+          ]}
+        />
+      </div>
+
+      {mode === "type" && (
+        <div className="mt-4">
+          <div className="overflow-x-auto rounded-2xl border border-neutral-200">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-[#f7f7f9] text-left text-xs uppercase tracking-wide text-neutral-400">
+                  {TABLE_COLS.map((c) => (
+                    <th key={c.key} className="px-2 py-2 font-semibold">
+                      {c.label}
+                    </th>
+                  ))}
+                  <th className="px-2 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {tableRows.map((r, i) => (
+                  <tr key={i} className="border-t border-neutral-100">
+                    {TABLE_COLS.map((c) => (
+                      <td key={c.key} className={cx("px-1.5 py-1", c.w)}>
+                        <input
+                          type={c.type ?? "text"}
+                          value={r[c.key]}
+                          onChange={(e) => setCell(i, c.key, e.target.value)}
+                          aria-label={`${c.label} row ${i + 1}`}
+                          className={cx("w-full rounded-lg border border-neutral-200 bg-white px-2 py-1.5 text-sm", (c.key === "courseCode" || c.key === "certificateId") && "uppercase")}
+                        />
+                      </td>
+                    ))}
+                    <td className="px-1.5 py-1 text-right">
+                      {tableRows.length > 1 && (
+                        <button onClick={() => setTableRows((xs) => xs.filter((_, j) => j !== i))} aria-label="Remove row" className="rounded-full px-2 py-1 text-neutral-400 hover:bg-neutral-100 hover:text-red-600">
+                          ✕
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button variant="ghost" onClick={() => setTableRows((xs) => [...xs, { ...EMPTY }])}>
+              + Add row
+            </Button>
+            {formats.length > 0 && (
+              <label className="flex items-center gap-2 text-sm text-neutral-600">
+                <span>Auto-ID type</span>
+                <select value={autoType} onChange={(e) => setAutoType(e.target.value)} aria-label="Generate IDs for type" className={cx(inputClass, "py-1.5 sm:w-56")}>
+                  <option value="">None (type the ID)</option>
+                  {formats.map((f) => (
+                    <option key={f.key} value={f.key}>
+                      {f.label} — next {f.nextId}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <Button className="sm:ml-auto" disabled={busy || typedRows.length === 0} onClick={saveTable}>
+              {busy ? "Saving…" : `Save ${n(typedRows.length)} student${typedRows.length === 1 ? "" : "s"}`}
+            </Button>
+          </div>
+          <p className="mt-2 text-xs text-neutral-400">Leave Certificate ID blank and pick an Auto-ID type to generate IDs. Empty rows are ignored.</p>
+        </div>
+      )}
+
+      {mode === "paste" && (
+      <>
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -563,6 +660,8 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
         <div className="mt-4">
           <Notice tone="error">No rows found. Include at least a Certificate ID, Name or Email column.</Notice>
         </div>
+      )}
+      </>
       )}
 
       {error && (
