@@ -434,6 +434,8 @@ function BulkGenerate({
   // Course: pick an existing one, or "__new__" to type a new course name.
   const [courseSel, setCourseSel] = useState("");
   const [newCourse, setNewCourse] = useState("");
+  // Short code printed as "Course Code" on the certificate (not the full name).
+  const [courseCode, setCourseCode] = useState("");
   // Certificate ID: a saved format (preferred, sequential) or a manual base.
   const [programType, setProgramType] = useState("");
   const [certId, setCertId] = useState("");
@@ -451,12 +453,11 @@ function BulkGenerate({
   const people = useMemo(() => parseParticipants(raw), [raw]);
   const selectedCourse = courses.find((c) => c.code === courseSel);
   const courseName = courseSel === "__new__" ? newCourse.trim() : (selectedCourse?.name ?? "");
-  const courseCode = courseSel === "__new__" ? "" : (selectedCourse?.code ?? "");
   const selectedFormat = formats.find((f) => f.key === programType);
   // IDs come from a format when chosen, otherwise from the manual base.
   const hasId = formats.length > 0 ? !!programType : certId.trim().length > 0;
   const idBase = certId.trim() ? certId.trim().toUpperCase().replace(/\s+/g, "") : "EDUFSF0101";
-  const ready = !!templateId && courseName.length > 0 && hasId && !!issuedOn && !!programDate && people.length > 0;
+  const ready = !!templateId && courseName.length > 0 && courseCode.trim().length > 0 && hasId && !!issuedOn && !!programDate && people.length > 0;
 
   const readFile = (f: File | undefined) => {
     if (!f) return;
@@ -512,7 +513,7 @@ function BulkGenerate({
         json("POST", {
           templateId,
           courseName,
-          courseCode,
+          courseCode: courseCode.trim(),
           programType: formats.length > 0 ? programType : "",
           certificateId: formats.length > 0 ? "" : certId,
           description: description.trim(),
@@ -562,7 +563,17 @@ function BulkGenerate({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-sm text-neutral-500">
               <span>Course name *</span>
-              <select value={courseSel} onChange={(e) => setCourseSel(e.target.value)} aria-label="Course name" className={inputClass}>
+              <select
+                value={courseSel}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setCourseSel(v);
+                  const c = courses.find((x) => x.code === v);
+                  setCourseCode(c ? c.code : "");
+                }}
+                aria-label="Course name"
+                className={inputClass}
+              >
                 <option value="">Select a course…</option>
                 {courses.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -574,6 +585,17 @@ function BulkGenerate({
               {courseSel === "__new__" && (
                 <input value={newCourse} onChange={(e) => setNewCourse(e.target.value)} placeholder="e.g. Full Stack Foundations" aria-label="New course name" className={cx(inputClass, "mt-1")} />
               )}
+            </label>
+            <label className="flex flex-col gap-1 text-sm text-neutral-500">
+              <span>Course code *</span>
+              <input
+                value={courseCode}
+                onChange={(e) => setCourseCode(e.target.value)}
+                placeholder="e.g. FPWOW01"
+                aria-label="Course code"
+                className={cx(inputClass, "uppercase placeholder:normal-case")}
+              />
+              <span className="text-xs text-neutral-400">The short code printed as “Course Code” on the certificate — keep it short so it fits.</span>
             </label>
             <label className="flex flex-col gap-1 text-sm text-neutral-500">
               <span>Certificate ID *</span>
