@@ -61,7 +61,9 @@ export function Templates({ templates, onChange }: { templates: Template[]; onCh
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">Certificate templates</h2>
-          <p className="mt-1 text-sm text-neutral-500">Upload a certificate design (PNG, JPG or PDF), then place the name, programme and ID on it. Templates are reused when you generate certificates.</p>
+          <p className="mt-1 text-sm text-neutral-500">
+            Upload a <b>blank</b> certificate design (PNG, JPG or PDF) — one with the frame and fixed labels, but <b>no</b> sample name/ID — then drop each field onto its spot with <b>Place fields</b>. What you place is exactly what prints, and it&apos;s reused for every student.
+          </p>
         </div>
         <UploadTemplate onDone={onChange} onError={setError} />
       </div>
@@ -88,7 +90,7 @@ export function Templates({ templates, onChange }: { templates: Template[]; onCh
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
-                    Edit
+                    Place fields
                   </Button>
                   <Button size="sm" variant="danger" onClick={() => window.confirm(`Delete template "${t.name}"? Certificates already generated keep their files.`) && api(`/api/cms/admin/certificate-templates/${t.id}`, json("DELETE")).then(onChange).catch((e) => setError(errorText(e)))}>
                     Delete
@@ -266,15 +268,26 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
                       setSel(i);
                       drag.current = i;
                     }}
-                    className={cx("absolute -translate-x-1/2 -translate-y-1/2 cursor-move whitespace-nowrap rounded px-1", i === sel ? "outline outline-2 outline-[#ff5e00]" : "outline-dotted outline-1 outline-neutral-400")}
-                    style={{ left: `${p.xPct * 100}%`, top: `${p.yPct * 100}%`, fontSize: `${Math.max(p.sizePct * 100, 2)}cqh`, color: p.color, fontWeight: p.bold ? 700 : 400 }}
+                    className={cx("absolute cursor-move", i === sel ? "outline outline-2 outline-[#ff5e00]" : "outline-dotted outline-1 outline-neutral-400")}
+                    style={{
+                      left: `${p.xPct * 100}%`,
+                      top: `${p.yPct * 100}%`,
+                      // Anchor exactly like the PDF: horizontally by align, vertically centred on the point.
+                      transform: `translate(${p.align === "center" ? "-50%" : p.align === "right" ? "-100%" : "0"}, -50%)`,
+                      fontSize: `${Math.max(p.sizePct * 100, 1.5)}cqh`,
+                      color: p.color,
+                      fontWeight: p.bold ? 700 : 400,
+                      fontFamily: "Helvetica, Arial, sans-serif",
+                      lineHeight: 1,
+                      whiteSpace: "nowrap",
+                    }}
                   >
                     {SAMPLE[p.field]}
                   </div>
                 ))}
               </div>
             )}
-            <p className="mt-2 text-xs text-neutral-400">Click the template to move the selected field; drag a field to reposition it.</p>
+            <p className="mt-2 text-xs text-neutral-400">Each field is shown at the exact size and spot it will print. Click the template to move the selected field, or drag it. Use “Preview with sample data” to confirm.</p>
           </div>
 
           <div className="space-y-4">
