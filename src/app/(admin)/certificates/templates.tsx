@@ -60,6 +60,7 @@ const levelToPct = (level: number) => Math.round((SIZE_MIN + (level - 1) * SIZE_
 export function Templates({ templates, onChange }: { templates: Template[]; onChange: () => void }) {
   const [editing, setEditing] = useState<Template | null>(null);
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
 
   return (
     <section className={cx(SURFACE, "mt-4")}>
@@ -67,11 +68,16 @@ export function Templates({ templates, onChange }: { templates: Template[]; onCh
         <div>
           <h2 className="text-lg font-semibold tracking-tight">Certificate templates</h2>
           <p className="mt-1 text-sm text-neutral-500">
-            Upload a <b>blank</b> certificate design (PNG, JPG or PDF) — one with the frame and fixed labels, but <b>no</b> sample name/ID — then drop each field onto its spot with <b>Place fields</b>. What you place is exactly what prints, and it&apos;s reused for every student.
+            Upload your certificate design as a <b>PDF</b> (the Canva/Word export, with its labels like <i>NAME</i> and <i>Certificate&nbsp;ID:</i>). Fields are <b>mapped automatically</b> — the name, certificate ID and course code are detected, matched to the design&apos;s own font and colour, and reused for every student. No manual placing. Open <b>Adjust placement</b> only to tweak or to map an image (PNG/JPG) template by hand.
           </p>
         </div>
-        <UploadTemplate onDone={onChange} onError={setError} />
+        <UploadTemplate onDone={onChange} onError={setError} onNote={setNote} />
       </div>
+      {note && (
+        <div className="mt-3">
+          <Notice tone="success">{note}</Notice>
+        </div>
+      )}
       {error && (
         <div className="mt-3">
           <Notice tone="error">{error}</Notice>
@@ -90,12 +96,13 @@ export function Templates({ templates, onChange }: { templates: Template[]; onCh
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{t.name}</p>
                   <p className="text-xs text-neutral-400">
-                    {t.placeholders.length} field{t.placeholders.length === 1 ? "" : "s"} placed{t.programType ? ` · ${t.programType}` : ""}
+                    {t.placeholders.length === 0 ? "No fields yet" : `${t.placeholders.length} field${t.placeholders.length === 1 ? "" : "s"} mapped`}
+                    {t.programType ? ` · ${t.programType}` : ""}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
-                    Place fields
+                    Adjust placement
                   </Button>
                   <Button size="sm" variant="danger" onClick={() => window.confirm(`Delete template "${t.name}"? Certificates already generated keep their files.`) && api(`/api/cms/admin/certificate-templates/${t.id}`, json("DELETE")).then(onChange).catch((e) => setError(errorText(e)))}>
                     Delete
@@ -146,18 +153,27 @@ function TemplateThumb({ id, fileType }: { id: string; fileType: "image" | "pdf"
   return <img src={url} alt="" className="h-full w-full object-contain" />;
 }
 
-function UploadTemplate({ onDone, onError }: { onDone: () => void; onError: (m: string) => void }) {
+function UploadTemplate({ onDone, onError, onNote }: { onDone: () => void; onError: (m: string) => void; onNote: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const pick = async (file: File | undefined) => {
     if (!file) return;
     setBusy(true);
     onError("");
+    onNote("");
     try {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("name", file.name.replace(/\.[^.]+$/, "").slice(0, 100) || "Template");
-      await api("/api/cms/admin/certificate-templates", { method: "POST", body: fd });
+      const res = (await api("/api/cms/admin/certificate-templates", { method: "POST", body: fd })) as {
+        data?: { autoMapped?: boolean; detectedFields?: Field[] };
+      };
+      const d = res?.data;
+      if (d?.autoMapped && d.detectedFields?.length) {
+        onNote(`Template uploaded. Auto-mapped ${d.detectedFields.length} field${d.detectedFields.length === 1 ? "" : "s"}: ${d.detectedFields.map((f) => FIELD_LABEL[f]).join(", ")}. Preview it to check, or open Adjust placement to tweak.`);
+      } else {
+        onNote("Template uploaded. No labels were detected automatically — open Adjust placement to position the fields by hand.");
+      }
       onDone();
     } catch (e) {
       onError(errorText(e));
@@ -240,6 +256,27 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
     }
   };
 
+  const [mapping, setMapping] = useState(false);
+  const autoMap = async () => {
+    setMapping(true);
+    setError("");
+    try {
+      const res = (await api(`/api/cms/admin/certificate-templates/${template.id}/auto-map`, json("POST"))) as {
+        data?: { placeholders?: Placeholder[]; detectedFields?: Field[] };
+      };
+      const ph = res?.data?.placeholders;
+      if (ph && ph.length) {
+        setItems(ph);
+        setSel(0);
+        setError("");
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setMapping(false);
+    }
+  };
+
   const [previewing, setPreviewing] = useState(false);
   const previewSample = async () => {
     setPreviewing(true);
@@ -264,13 +301,23 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
       <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-neutral-100 p-4">
-          <h3 className="font-semibold">Place fields on “{template.name}”</h3>
+          <h3 className="font-semibold">Adjust placement — “{template.name}”</h3>
           <button onClick={onClose} aria-label="Close" className="rounded-full p-1.5 text-neutral-400 hover:bg-neutral-100">✕</button>
         </div>
         <div className="grid flex-1 grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-[1fr_280px]">
           <div>
             {template.fileType === "pdf" ? (
-              <Notice>This is a PDF template. The visual editor works with image (PNG/JPG) templates — for a PDF, use an image export, or the default centred layout is used.</Notice>
+              <div className="space-y-3">
+                <Notice tone="success">
+                  Fields on a PDF template are <b>mapped automatically</b> from its text. Use <b>Preview with sample data</b> to see the result. The controls on the right fine-tune the selected field (size, colour, cover, and position), and <b>Auto-map fields</b> re-detects them.
+                </Notice>
+                <Button variant="secondary" disabled={mapping} onClick={autoMap}>
+                  {mapping ? "Detecting…" : "Auto-map fields"}
+                </Button>
+                {items.length === 0 && (
+                  <p className="text-sm text-neutral-500">No fields are mapped yet. Click <b>Auto-map fields</b> to detect them from the PDF text, or add fields on the right and set their position with the X / Y controls.</p>
+                )}
+              </div>
             ) : (
               <div ref={boxRef} className="relative mx-auto select-none overflow-hidden rounded-xl border border-neutral-200 bg-neutral-50" style={{ aspectRatio: `${template.width || 1.6}/${template.height || 1}`, containerType: "size" }} onClick={(e) => current && setItems((xs) => xs.map((x, i) => (i === sel ? { ...x, ...pointToPct(e.clientX, e.clientY) } : x)))}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -335,6 +382,20 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
             {current && (
               <div className="space-y-2 rounded-2xl bg-[#f7f7f9] p-3 text-sm">
                 <p className="font-medium">{FIELD_LABEL[current.field]}</p>
+                <label className="flex items-center justify-between gap-2" title="Horizontal position of the field, as a percentage across the certificate.">
+                  <span>X&nbsp;%</span>
+                  <span className="flex items-center gap-2">
+                    <input type="range" min={0} max={100} value={Math.round(current.xPct * 100)} onChange={(e) => patch({ xPct: Number(e.target.value) / 100 })} />
+                    <span className="w-7 text-right tabular-nums text-neutral-500">{Math.round(current.xPct * 100)}</span>
+                  </span>
+                </label>
+                <label className="flex items-center justify-between gap-2" title="Vertical position of the field, as a percentage down the certificate.">
+                  <span>Y&nbsp;%</span>
+                  <span className="flex items-center gap-2">
+                    <input type="range" min={0} max={100} value={Math.round(current.yPct * 100)} onChange={(e) => patch({ yPct: Number(e.target.value) / 100 })} />
+                    <span className="w-7 text-right tabular-nums text-neutral-500">{Math.round(current.yPct * 100)}</span>
+                  </span>
+                </label>
                 <label className="flex items-center justify-between gap-2">
                   <span>Size</span>
                   <span className="flex items-center gap-2">
