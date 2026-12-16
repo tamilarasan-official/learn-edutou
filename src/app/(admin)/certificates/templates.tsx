@@ -15,10 +15,12 @@ export interface Placeholder {
   align: "left" | "center" | "right";
   color: string;
   bold: boolean;
+  font?: "helvetica" | "montserrat";
   fit?: boolean;
   cover?: boolean;
   coverColor?: string;
   coverPad?: number;
+  coverH?: number;
 }
 export interface Template {
   id: string;
@@ -47,7 +49,7 @@ const SAMPLE: Record<Field, string> = {
   issue_date: "12 December 2026",
 };
 const ALL_FIELDS: Field[] = ["name", "program", "course_code", "program_date", "certificate_id", "issue_date"];
-const newPlaceholder = (field: Field): Placeholder => ({ field, xPct: 0.5, yPct: 0.5, sizePct: 0.05, align: "center", color: "#111111", bold: field === "name", fit: true, cover: false, coverColor: "#000000", coverPad: 0 });
+const newPlaceholder = (field: Field): Placeholder => ({ field, xPct: 0.5, yPct: 0.5, sizePct: 0.05, align: "center", color: "#111111", bold: field === "name", font: "helvetica", fit: true, cover: false, coverColor: "#000000", coverPad: 0, coverH: 0 });
 
 // Font size shown as a friendly 1–10 scale that maps to a fraction of the certificate height.
 const SIZE_MIN = 0.02;
@@ -201,6 +203,16 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
     return { xPct: Math.min(Math.max((clientX - box.left) / box.width, 0), 1), yPct: Math.min(Math.max((clientY - box.top) / box.height, 0), 1) };
   };
 
+  // Load Montserrat so the editor preview matches templates that use it.
+  useEffect(() => {
+    if (document.getElementById("montserrat-font")) return;
+    const link = document.createElement("link");
+    link.id = "montserrat-font";
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700&display=swap";
+    document.head.appendChild(link);
+  }, []);
+
   useEffect(() => {
     const move = (e: MouseEvent) => {
       if (drag.current === null) return;
@@ -280,11 +292,13 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
                       fontSize: `${Math.max(p.sizePct * 100, 1.5)}cqh`,
                       color: p.color,
                       fontWeight: p.bold ? 700 : 400,
-                      fontFamily: "Helvetica, Arial, sans-serif",
+                      fontFamily: p.font === "montserrat" ? "'Montserrat', Helvetica, Arial, sans-serif" : "Helvetica, Arial, sans-serif",
                       lineHeight: 1,
                       whiteSpace: "nowrap",
                       backgroundColor: p.cover ? p.coverColor ?? "#000000" : "transparent",
-                      padding: p.cover ? `0.35em calc(0.3em + ${(p.coverPad ?? 0) * 50}cqw)` : "0",
+                      padding: p.cover
+                        ? `${p.coverH && p.coverH > 0 ? `${Math.max(0, (p.coverH - p.sizePct) * 50)}cqh` : "0.35em"} calc(0.3em + ${(p.coverPad ?? 0) * 50}cqw)`
+                        : "0",
                     }}
                   >
                     {SAMPLE[p.field]}
@@ -344,6 +358,13 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
                   Bold
                   <input type="checkbox" checked={current.bold} onChange={(e) => patch({ bold: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
                 </label>
+                <label className="flex items-center justify-between gap-2" title="Typeface. Montserrat matches the Edutou certificate design.">
+                  Font
+                  <select value={current.font ?? "helvetica"} onChange={(e) => patch({ font: e.target.value as "helvetica" | "montserrat" })} className={cx(inputClass, "h-8 w-32 py-0")}>
+                    <option value="helvetica">Helvetica</option>
+                    <option value="montserrat">Montserrat</option>
+                  </select>
+                </label>
                 <label className="flex items-center justify-between gap-2" title="Shrink the text so a long value still fits the width. Off = keep the size you set.">
                   Shrink to fit
                   <input type="checkbox" checked={current.fit !== false} onChange={(e) => patch({ fit: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
@@ -362,6 +383,10 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
                       Cover width
                       <input type="range" min={0} max={40} value={Math.round((current.coverPad ?? 0) * 100)} onChange={(e) => patch({ coverPad: Number(e.target.value) / 100 })} />
                     </label>
+                    <label className="flex items-center justify-between gap-2" title="Height of the cover box. Auto matches the text; increase to hide a taller baked-in word.">
+                      Cover height
+                      <input type="range" min={0} max={20} value={Math.round((current.coverH ?? 0) * 100)} onChange={(e) => patch({ coverH: Number(e.target.value) / 100 })} />
+                    </label>
                   </>
                 )}
                 <Button size="sm" variant="danger" onClick={removeCurrent}>
@@ -377,9 +402,37 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
           </div>
         )}
         <div className="flex items-center justify-between gap-2 border-t border-neutral-100 p-4">
-          <Button variant="secondary" disabled={previewing} onClick={previewSample}>
-            {previewing ? "Rendering…" : "Preview with sample data"}
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="secondary" disabled={previewing} onClick={previewSample}>
+              {previewing ? "Rendering…" : "Preview with sample data"}
+            </Button>
+            <Button
+              variant="ghost"
+              title="Copy the exact field positions as text, to reuse on another template."
+              onClick={() => navigator.clipboard?.writeText(JSON.stringify(items)).then(() => setError("Positions copied to clipboard."))}
+            >
+              Copy positions
+            </Button>
+            <Button
+              variant="ghost"
+              title="Paste field positions that were copied earlier."
+              onClick={() => {
+                const text = window.prompt("Paste field positions (JSON):");
+                if (!text) return;
+                try {
+                  const parsed = JSON.parse(text);
+                  if (!Array.isArray(parsed)) throw new Error("not a list");
+                  setItems(parsed as Placeholder[]);
+                  setSel(0);
+                  setError("");
+                } catch {
+                  setError("That doesn't look like valid field positions.");
+                }
+              }}
+            >
+              Paste positions
+            </Button>
+          </div>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={onClose}>
               Cancel
