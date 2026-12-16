@@ -44,6 +44,25 @@ const FIELD_LABEL: Record<Field, string> = {
 export function Templates({ templates, onChange }: { templates: Template[]; onChange: () => void }) {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [remapId, setRemapId] = useState("");
+
+  // Re-detect the fields from the template's own PDF text and save them. Fixes a
+  // template mapped by an older build, and reports exactly why if detection fails.
+  const remap = async (id: string) => {
+    setRemapId(id);
+    setError("");
+    setNote("");
+    try {
+      const r = (await api(`/api/cms/admin/certificate-templates/${id}/auto-map`, json("POST"))) as { data?: { detectedFields?: Field[] } };
+      const fields = r?.data?.detectedFields ?? [];
+      setNote(`Re-mapped ${fields.length} field${fields.length === 1 ? "" : "s"}: ${fields.map((f) => FIELD_LABEL[f]).join(", ")}. Preview it or generate — it will be correct now.`);
+      onChange();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setRemapId("");
+    }
+  };
 
   return (
     <section className={cx(SURFACE, "mt-4")}>
@@ -84,6 +103,9 @@ export function Templates({ templates, onChange }: { templates: Template[]; onCh
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  <Button size="sm" variant="ghost" disabled={remapId === t.id} onClick={() => remap(t.id)}>
+                    {remapId === t.id ? "Re-mapping…" : "Re-map"}
+                  </Button>
                   <Button size="sm" variant="danger" onClick={() => window.confirm(`Delete template "${t.name}"? Certificates already generated keep their files.`) && api(`/api/cms/admin/certificate-templates/${t.id}`, json("DELETE")).then(onChange).catch((e) => setError(errorText(e)))}>
                     Delete
                   </Button>
