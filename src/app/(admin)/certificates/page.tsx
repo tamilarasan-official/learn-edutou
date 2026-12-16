@@ -453,15 +453,6 @@ function loadXLSX(): Promise<any> {
   return w.__xlsxLoading;
 }
 
-const TABLE_COLS: { key: keyof Row; label: string; type?: string; w: string }[] = [
-  { key: "name", label: "Name", w: "min-w-[130px]" },
-  { key: "email", label: "Email", type: "email", w: "min-w-[150px]" },
-  { key: "courseCode", label: "Course code", w: "min-w-[100px]" },
-  { key: "courseName", label: "Course / programme name", w: "min-w-[160px]" },
-  { key: "issuedOn", label: "Issued on", type: "date", w: "min-w-[140px]" },
-  { key: "programDate", label: "Programme date", type: "date", w: "min-w-[140px]" },
-  { key: "certificateId", label: "Certificate ID (optional)", w: "min-w-[130px]" },
-];
 
 function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
   const [mode, setMode] = useState<"paste" | "type">("paste");
@@ -553,52 +544,41 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
       </div>
 
       {mode === "type" && (
-        <div className="mt-4">
-          <div className="overflow-x-auto rounded-2xl border border-neutral-200">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-[#f7f7f9] text-left text-xs uppercase tracking-wide text-neutral-400">
-                  {TABLE_COLS.map((c) => (
-                    <th key={c.key} className="px-2 py-2 font-semibold">
-                      {c.label}
-                    </th>
-                  ))}
-                  <th className="px-2 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {tableRows.map((r, i) => (
-                  <tr key={i} className="border-t border-neutral-100">
-                    {TABLE_COLS.map((c) => (
-                      <td key={c.key} className={cx("px-1.5 py-1", c.w)}>
-                        <input
-                          type={c.type ?? "text"}
-                          value={r[c.key]}
-                          onChange={(e) => setCell(i, c.key, e.target.value)}
-                          aria-label={`${c.label} row ${i + 1}`}
-                          className={cx("w-full rounded-lg border border-neutral-200 bg-white px-2 py-1.5 text-sm", (c.key === "courseCode" || c.key === "certificateId") && "uppercase")}
-                        />
-                      </td>
-                    ))}
-                    <td className="px-1.5 py-1 text-right">
-                      {tableRows.length > 1 && (
-                        <button onClick={() => setTableRows((xs) => xs.filter((_, j) => j !== i))} aria-label="Remove row" className="rounded-full px-2 py-1 text-neutral-400 hover:bg-neutral-100 hover:text-red-600">
-                          ✕
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
+        <div className="mt-4 space-y-3">
+          {tableRows.map((r, i) => (
+            <div key={i} className="rounded-2xl border border-neutral-200 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-neutral-500">Student {i + 1}</span>
+                {tableRows.length > 1 && (
+                  <button type="button" onClick={() => setTableRows((xs) => xs.filter((_, j) => j !== i))} aria-label={`Remove student ${i + 1}`} className="rounded-full px-2 py-1 text-xs font-medium text-neutral-400 hover:bg-neutral-100 hover:text-red-600">
+                    Remove
+                  </button>
+                )}
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <input value={r.name} onChange={(e) => setCell(i, "name", e.target.value)} placeholder="Name on the certificate" aria-label={`Name, student ${i + 1}`} className={inputClass} />
+                <input type="email" value={r.email} onChange={(e) => setCell(i, "email", e.target.value)} placeholder="Participant email (for sending)" aria-label={`Participant email, student ${i + 1}`} className={inputClass} />
+                <input value={r.courseCode} onChange={(e) => setCell(i, "courseCode", e.target.value)} placeholder="Course code, e.g. FSF0101" aria-label={`Course code, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case")} />
+                <input value={r.courseName} onChange={(e) => setCell(i, "courseName", e.target.value)} placeholder="Programme name" aria-label={`Programme name, student ${i + 1}`} className={inputClass} />
+                <label className="flex items-center gap-3 text-sm text-neutral-500">
+                  <span className="shrink-0 w-24">Issued on</span>
+                  <input type="date" value={r.issuedOn} onChange={(e) => setCell(i, "issuedOn", e.target.value)} aria-label={`Issued on, student ${i + 1}`} className={inputClass} />
+                </label>
+                <label className="flex items-center gap-3 text-sm text-neutral-500">
+                  <span className="shrink-0 w-24">Programme date</span>
+                  <input type="date" value={r.programDate} onChange={(e) => setCell(i, "programDate", e.target.value)} aria-label={`Programme date, student ${i + 1}`} className={inputClass} />
+                </label>
+                <input value={r.certificateId} onChange={(e) => setCell(i, "certificateId", e.target.value)} placeholder="Certificate ID (optional)" aria-label={`Certificate ID, student ${i + 1}`} className={cx(inputClass, "uppercase placeholder:normal-case sm:col-span-2")} />
+              </div>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-3">
             <Button variant="ghost" onClick={() => setTableRows((xs) => [...xs, { ...EMPTY }])}>
-              + Add row
+              + Add student
             </Button>
             {formats.length > 0 && (
               <label className="flex items-center gap-2 text-sm text-neutral-600">
-                <span>Auto-ID type</span>
+                <span className="shrink-0">Auto-ID type</span>
                 <select value={autoType} onChange={(e) => setAutoType(e.target.value)} aria-label="Generate IDs for type" className={cx(inputClass, "py-1.5 sm:w-56")}>
                   <option value="">None (type the ID)</option>
                   {formats.map((f) => (
@@ -613,7 +593,7 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
               {busy ? "Saving…" : `Save ${n(typedRows.length)} student${typedRows.length === 1 ? "" : "s"}`}
             </Button>
           </div>
-          <p className="mt-2 text-xs text-neutral-400">Leave Certificate ID blank and pick an Auto-ID type to generate IDs. Empty rows are ignored.</p>
+          <p className="text-xs text-neutral-400">Leave Certificate ID blank and pick an Auto-ID type to generate IDs. Empty students are ignored.</p>
         </div>
       )}
 
