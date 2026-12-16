@@ -143,7 +143,9 @@ function parseSheet(raw: string): { rows: Row[]; columns: (keyof Row)[] } {
   return { rows, columns: columns.filter((c): c is keyof Row => !!c) };
 }
 
-const TEMPLATE = "Certificate ID,Name,Course code,Course name,Issued on\nEDUFSF0101252,Priya S,FSF0101,Full Stack Foundations,12-03-2025\n";
+const TEMPLATE =
+  "Certificate ID,Name,Email,Course code,Course name,Issued on,Programme date\n" +
+  "EDUFSF0101252,Priya S,priya@example.com,FSF0101,Full Stack Foundations,12-03-2025,10-03-2025\n";
 
 // ---------------------------------------------------------------------------
 
@@ -453,13 +455,13 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
   return (
     <section className={SURFACE}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">Upload certificate IDs</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Upload student list</h2>
         <a href={template} download="certificates-template.csv" className="text-sm font-medium text-[#c74a00] hover:underline">
           Download template
         </a>
       </div>
       <p className="mt-1 text-sm text-neutral-500">
-        Choose a CSV file, or copy the rows from Excel / Google Sheets and paste them here. Columns: <b>Certificate ID</b> (needed), Name, Course code, Course name, Issued on.
+        Choose a CSV file, or copy the rows from Excel / Google Sheets and paste them here. Columns (any order): <b>Certificate ID</b>, Name, Email, Course code, Course name, Issued on, Programme date. Leave the ID blank to auto-generate it — pick a programme type below. After uploading, each row has a <b>Preview</b> button, or Edit to fill anything by hand.
       </p>
 
       <div
@@ -479,7 +481,7 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
           }}
           rows={6}
           spellCheck={false}
-          placeholder={"Certificate ID\tName\tCourse code\tCourse name\tIssued on\nEDUFSF0101252\tPriya S\tFSF0101\tFull Stack Foundations\t12-03-2025"}
+          placeholder={"Certificate ID\tName\tEmail\tCourse code\tCourse name\tIssued on\tProgramme date\nEDUFSF0101252\tPriya S\tpriya@example.com\tFSF0101\tFull Stack Foundations\t12-03-2025\t10-03-2025"}
           aria-label="Certificate rows"
           className={cx(inputClass, "font-mono text-xs leading-5")}
         />
