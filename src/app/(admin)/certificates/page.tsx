@@ -415,7 +415,7 @@ export default function CertificatesPage() {
       </section>
 
       {/* Deploy marker: if you can see this line, the Admin is running the latest build. */}
-      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: email status + resend · 2026-12-17d</p>
+      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: date tags in text · 2026-12-17e</p>
     </>
   );
 }
@@ -466,6 +466,21 @@ function BulkGenerate({
   const [programType, setProgramType] = useState("");
   const [certId, setCertId] = useState("");
   const [description, setDescription] = useState("");
+  const descRef = useRef<HTMLTextAreaElement>(null);
+  // Drop a tag like {programme_date} in at the cursor; it's filled with the
+  // chosen date (e.g. "14 December 2026") on every certificate.
+  const insertTag = (tag: string) => {
+    const el = descRef.current;
+    const at = el ? el.selectionStart : description.length;
+    const end = el ? el.selectionEnd : description.length;
+    const next = description.slice(0, at) + tag + description.slice(end);
+    setDescription(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(at + tag.length, at + tag.length);
+    });
+  };
   const [nameScale, setNameScale] = useState(1);
   const [issuedOn, setIssuedOn] = useState("");
   const [programDate, setProgramDate] = useState("");
@@ -521,7 +536,7 @@ function BulkGenerate({
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description: description.trim(), nameScale }),
+        body: JSON.stringify({ description: description.trim(), nameScale, issuedOn, programDate, courseName, courseCode: courseCode.trim() }),
       });
       if (!res.ok) throw new Error("preview");
       window.open(URL.createObjectURL(await res.blob()), "_blank");
@@ -657,6 +672,7 @@ function BulkGenerate({
           <label className="mt-3 flex flex-col gap-1 text-sm text-neutral-500">
             <span>Certificate text (optional)</span>
             <textarea
+              ref={descRef}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
@@ -668,6 +684,25 @@ function BulkGenerate({
               The body paragraph printed on each certificate. Wrap words in **double asterisks** for bold. Leave blank to keep the template&apos;s own text.
             </span>
           </label>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+            <span>Insert:</span>
+            {[
+              { tag: "{programme_date}", label: "Programme date", value: programDate },
+              { tag: "{issue_date}", label: "Issued date", value: issuedOn },
+              { tag: "{course}", label: "Course name", value: courseName },
+            ].map((t) => (
+              <button
+                key={t.tag}
+                type="button"
+                onClick={() => insertTag(t.tag)}
+                className="rounded-full border border-neutral-200 px-3 py-1 hover:border-[#ff5e00] hover:text-[#ff5e00]"
+                title={`Adds ${t.tag} — filled in on each certificate`}
+              >
+                + {t.label}
+                {t.value ? <span className="ml-1 text-neutral-400">({t.tag.includes("date") ? niceDate(t.value) : t.value})</span> : null}
+              </button>
+            ))}
+          </div>
           <label className="mt-3 flex flex-col gap-1 text-sm text-neutral-500 sm:w-64">
             <span>Name size</span>
             <select value={nameScale} onChange={(e) => setNameScale(Number(e.target.value))} aria-label="Name size" className={inputClass}>
@@ -787,6 +822,14 @@ function BulkGenerate({
       </div>
     </section>
   );
+}
+
+// "2026-12-14" -> "14 December 2026", as printed on the certificate.
+function niceDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return iso;
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}`;
 }
 
 // Lazily load the vendored SheetJS build (served from /public) only when an Excel file is chosen.
