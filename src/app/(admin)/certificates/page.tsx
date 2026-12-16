@@ -289,7 +289,7 @@ export default function CertificatesPage() {
 
       <Templates templates={templates} onChange={loadTemplates} />
 
-      <BulkGenerate templates={templates} onDone={reload} />
+      <BulkGenerate templates={templates} courses={list?.courses ?? []} formats={formats} onDone={reload} />
 
       <IdFormats formats={formats} onChange={loadFormats} />
 
@@ -389,7 +389,7 @@ export default function CertificatesPage() {
       </section>
 
       {/* Deploy marker: if you can see this line, the Admin is running the latest build. */}
-      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: auto-map + required-fields · 2026-12-16</p>
+      <p className="mt-6 text-center text-xs text-neutral-300">Certificates build: course + format dropdowns · editable text · 2026-12-17</p>
     </>
   );
 }
@@ -419,10 +419,25 @@ function StepCard({ num, title, hint, children }: { num: number; title: string; 
  * and clicks Generate — the backend creates and renders one certificate per
  * participant with a unique ID, saved into the certificate records.
  */
-function BulkGenerate({ templates, onDone }: { templates: Template[]; onDone: () => void }) {
+function BulkGenerate({
+  templates,
+  courses,
+  formats,
+  onDone,
+}: {
+  templates: Template[];
+  courses: { code: string; name: string }[];
+  formats: Format[];
+  onDone: () => void;
+}) {
   const [templateId, setTemplateId] = useState("");
-  const [courseName, setCourseName] = useState("");
+  // Course: pick an existing one, or "__new__" to type a new course name.
+  const [courseSel, setCourseSel] = useState("");
+  const [newCourse, setNewCourse] = useState("");
+  // Certificate ID: a saved format (preferred, sequential) or a manual base.
+  const [programType, setProgramType] = useState("");
   const [certId, setCertId] = useState("");
+  const [description, setDescription] = useState("");
   const [issuedOn, setIssuedOn] = useState("");
   const [programDate, setProgramDate] = useState("");
   const [raw, setRaw] = useState("");
@@ -434,8 +449,14 @@ function BulkGenerate({ templates, onDone }: { templates: Template[]; onDone: ()
   const fileRef = useRef<HTMLInputElement>(null);
 
   const people = useMemo(() => parseParticipants(raw), [raw]);
+  const selectedCourse = courses.find((c) => c.code === courseSel);
+  const courseName = courseSel === "__new__" ? newCourse.trim() : (selectedCourse?.name ?? "");
+  const courseCode = courseSel === "__new__" ? "" : (selectedCourse?.code ?? "");
+  const selectedFormat = formats.find((f) => f.key === programType);
+  // IDs come from a format when chosen, otherwise from the manual base.
+  const hasId = formats.length > 0 ? !!programType : certId.trim().length > 0;
   const idBase = certId.trim() ? certId.trim().toUpperCase().replace(/\s+/g, "") : "EDUFSF0101";
-  const ready = !!templateId && courseName.trim().length > 0 && certId.trim().length > 0 && !!issuedOn && !!programDate && people.length > 0;
+  const ready = !!templateId && courseName.length > 0 && hasId && !!issuedOn && !!programDate && people.length > 0;
 
   const readFile = (f: File | undefined) => {
     if (!f) return;
@@ -488,7 +509,17 @@ function BulkGenerate({ templates, onDone }: { templates: Template[]; onDone: ()
     try {
       const r = await api<{ data: { generated: number; total: number; duplicatesSkipped: number; errorCount: number; errors: string[] } }>(
         "/api/cms/admin/certificates/bulk-generate",
-        json("POST", { templateId, courseName, certificateId: certId, issuedOn, programDate, participants: people }),
+        json("POST", {
+          templateId,
+          courseName,
+          courseCode,
+          programType: formats.length > 0 ? programType : "",
+          certificateId: formats.length > 0 ? "" : certId,
+          description: description.trim(),
+          issuedOn,
+          programDate,
+          participants: people,
+        }),
       );
       setResult(r.data);
       onDone();
@@ -503,7 +534,7 @@ function BulkGenerate({ templates, onDone }: { templates: Template[]; onDone: ()
     <section className={cx(SURFACE, "mt-4")}>
       <h2 className="text-lg font-semibold tracking-tight">Bulk certificate generation</h2>
       <p className="mt-1 text-sm text-neutral-500">
-        Choose a template, enter the course details and dates, upload a file of participant names, then generate one certificate per participant. Each certificate gets a unique ID based on the one you enter.
+        Choose a template, pick the course and certificate ID format, add the dates, upload a file of participant names, then generate one certificate per participant. Each participant gets the next certificate ID in order (+1 each).
       </p>
 
       <div className="mt-4 space-y-3">
@@ -531,14 +562,59 @@ function BulkGenerate({ templates, onDone }: { templates: Template[]; onDone: ()
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-sm text-neutral-500">
               <span>Course name *</span>
-              <input value={courseName} onChange={(e) => setCourseName(e.target.value)} placeholder="e.g. Full Stack Foundations" aria-label="Course name" className={inputClass} />
+              <select value={courseSel} onChange={(e) => setCourseSel(e.target.value)} aria-label="Course name" className={inputClass}>
+                <option value="">Select a course…</option>
+                {courses.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}
+                  </option>
+                ))}
+                <option value="__new__">➕ New course…</option>
+              </select>
+              {courseSel === "__new__" && (
+                <input value={newCourse} onChange={(e) => setNewCourse(e.target.value)} placeholder="e.g. Full Stack Foundations" aria-label="New course name" className={cx(inputClass, "mt-1")} />
+              )}
             </label>
             <label className="flex flex-col gap-1 text-sm text-neutral-500">
               <span>Certificate ID *</span>
-              <input value={certId} onChange={(e) => setCertId(e.target.value)} placeholder="e.g. EDUFSF0101" aria-label="Certificate ID" className={cx(inputClass, "uppercase placeholder:normal-case")} />
-              <span className="text-xs text-neutral-400">Used as the base — each participant gets a unique ID like {idBase}-0001, {idBase}-0002…</span>
+              {formats.length > 0 ? (
+                <>
+                  <select value={programType} onChange={(e) => setProgramType(e.target.value)} aria-label="Certificate ID format" className={inputClass}>
+                    <option value="">Select a format…</option>
+                    {formats.map((f) => (
+                      <option key={f.key} value={f.key}>
+                        {f.label} — next {f.nextId}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-neutral-400">
+                    {selectedFormat
+                      ? `Each participant gets the next number in order, starting at ${selectedFormat.nextId}.`
+                      : "Pick a saved format — each participant gets a running serial number (+1 each)."}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <input value={certId} onChange={(e) => setCertId(e.target.value)} placeholder="e.g. EDUFSF0101" aria-label="Certificate ID" className={cx(inputClass, "uppercase placeholder:normal-case")} />
+                  <span className="text-xs text-neutral-400">No saved formats — enter a base, and each participant gets {idBase}-0001, {idBase}-0002… Add formats below to pick instead.</span>
+                </>
+              )}
             </label>
           </div>
+          <label className="mt-3 flex flex-col gap-1 text-sm text-neutral-500">
+            <span>Certificate text (optional)</span>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={3}
+              placeholder={"Completed the **Full Stack Foundations** program by Edutou Skill Academy."}
+              aria-label="Certificate text"
+              className={cx(inputClass, "leading-5")}
+            />
+            <span className="text-xs text-neutral-400">
+              The body paragraph printed on each certificate. Wrap words in **double asterisks** for bold. Leave blank to keep the template&apos;s own text.
+            </span>
+          </label>
         </StepCard>
 
         <StepCard num={3} title="Upload participant names" hint="CSV, XLS or XLSX. Name is required; email is optional.">
@@ -633,7 +709,7 @@ function BulkGenerate({ templates, onDone }: { templates: Template[]; onDone: ()
         <Button disabled={busy || !ready} onClick={generate}>
           {busy ? "Generating…" : `Generate certificates${people.length ? ` (${n(people.length)})` : ""}`}
         </Button>
-        {!ready && !busy && <span className="text-xs text-neutral-400">Choose a template, enter course name, certificate ID, both dates, and add at least one name.</span>}
+        {!ready && !busy && <span className="text-xs text-neutral-400">Choose a template, pick a course and certificate ID, both dates, and add at least one name.</span>}
       </div>
     </section>
   );
