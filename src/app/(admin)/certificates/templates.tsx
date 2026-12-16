@@ -6,7 +6,7 @@ import { Button, cx, inputClass, Notice } from "@/components/ui";
 
 const SURFACE = "min-w-0 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-6";
 
-export type Field = "name" | "program" | "program_date" | "certificate_id" | "issue_date";
+export type Field = "name" | "program" | "course_code" | "program_date" | "certificate_id" | "issue_date";
 export interface Placeholder {
   field: Field;
   xPct: number;
@@ -15,6 +15,7 @@ export interface Placeholder {
   align: "left" | "center" | "right";
   color: string;
   bold: boolean;
+  fit?: boolean;
 }
 export interface Template {
   id: string;
@@ -29,6 +30,7 @@ export interface Template {
 const FIELD_LABEL: Record<Field, string> = {
   name: "Name",
   program: "Programme",
+  course_code: "Course code",
   program_date: "Programme date",
   certificate_id: "Certificate ID",
   issue_date: "Issue date",
@@ -36,12 +38,19 @@ const FIELD_LABEL: Record<Field, string> = {
 const SAMPLE: Record<Field, string> = {
   name: "Asha Rao",
   program: "First Principles Workshop",
+  course_code: "FSF0101",
   program_date: "10 December 2026",
   certificate_id: "EDW-2026-0001",
   issue_date: "12 December 2026",
 };
-const ALL_FIELDS: Field[] = ["name", "program", "program_date", "certificate_id", "issue_date"];
-const newPlaceholder = (field: Field): Placeholder => ({ field, xPct: 0.5, yPct: 0.5, sizePct: 0.05, align: "center", color: "#111111", bold: field === "name" });
+const ALL_FIELDS: Field[] = ["name", "program", "course_code", "program_date", "certificate_id", "issue_date"];
+const newPlaceholder = (field: Field): Placeholder => ({ field, xPct: 0.5, yPct: 0.5, sizePct: 0.05, align: "center", color: "#111111", bold: field === "name", fit: true });
+
+// Font size shown as a friendly 1–10 scale that maps to a fraction of the certificate height.
+const SIZE_MIN = 0.02;
+const SIZE_STEP = (0.14 - 0.02) / 9;
+const pctToLevel = (pct: number) => Math.min(10, Math.max(1, Math.round((pct - SIZE_MIN) / SIZE_STEP) + 1));
+const levelToPct = (level: number) => Math.round((SIZE_MIN + (level - 1) * SIZE_STEP) * 1000) / 1000;
 
 export function Templates({ templates, onChange }: { templates: Template[]; onChange: () => void }) {
   const [editing, setEditing] = useState<Template | null>(null);
@@ -214,6 +223,26 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
     }
   };
 
+  const [previewing, setPreviewing] = useState(false);
+  const previewSample = async () => {
+    setPreviewing(true);
+    setError("");
+    try {
+      const res = await fetch(`${API_URL}/api/cms/admin/certificate-templates/${template.id}/preview`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ placeholders: items }),
+      });
+      if (!res.ok) throw new Error("Could not render a preview.");
+      window.open(URL.createObjectURL(await res.blob()), "_blank");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
       <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white" onClick={(e) => e.stopPropagation()}>
@@ -275,8 +304,11 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
               <div className="space-y-2 rounded-2xl bg-[#f7f7f9] p-3 text-sm">
                 <p className="font-medium">{FIELD_LABEL[current.field]}</p>
                 <label className="flex items-center justify-between gap-2">
-                  Size
-                  <input type="range" min={2} max={20} value={Math.round(current.sizePct * 100)} onChange={(e) => patch({ sizePct: Number(e.target.value) / 100 })} />
+                  <span>Size</span>
+                  <span className="flex items-center gap-2">
+                    <input type="range" min={1} max={10} value={pctToLevel(current.sizePct)} onChange={(e) => patch({ sizePct: levelToPct(Number(e.target.value)) })} />
+                    <span className="w-5 text-right tabular-nums text-neutral-500">{pctToLevel(current.sizePct)}</span>
+                  </span>
                 </label>
                 <label className="flex items-center justify-between gap-2">
                   Align
@@ -294,6 +326,10 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
                   Bold
                   <input type="checkbox" checked={current.bold} onChange={(e) => patch({ bold: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
                 </label>
+                <label className="flex items-center justify-between gap-2" title="Shrink the text so a long value still fits the width. Off = keep the size you set.">
+                  Shrink to fit
+                  <input type="checkbox" checked={current.fit !== false} onChange={(e) => patch({ fit: e.target.checked })} className="h-4 w-4 accent-[#ff5e00]" />
+                </label>
                 <Button size="sm" variant="danger" onClick={removeCurrent}>
                   Remove field
                 </Button>
@@ -306,13 +342,18 @@ function TemplateEditor({ template, onClose, onSaved }: { template: Template; on
             <Notice tone="error">{error}</Notice>
           </div>
         )}
-        <div className="flex items-center justify-end gap-2 border-t border-neutral-100 p-4">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
+        <div className="flex items-center justify-between gap-2 border-t border-neutral-100 p-4">
+          <Button variant="secondary" disabled={previewing} onClick={previewSample}>
+            {previewing ? "Rendering…" : "Preview with sample data"}
           </Button>
-          <Button disabled={busy} onClick={save}>
-            {busy ? "Saving…" : "Save placement"}
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button disabled={busy} onClick={save}>
+              {busy ? "Saving…" : "Save placement"}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

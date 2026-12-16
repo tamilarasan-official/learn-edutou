@@ -158,12 +158,19 @@ export default function CertificatesPage() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [dash, setDash] = useState<Dash | null>(null);
   const [insights, setInsights] = useState<Insight[] | null>(null);
+  const [tplId, setTplId] = useState("");
+  const [bulk, setBulk] = useState<{ busy?: string; msg?: string }>({});
 
   const loadFormats = useCallback(() => {
     api<{ data: Format[] }>("/api/cms/admin/certificates/id-formats").then((r) => setFormats(r.data)).catch(() => {});
   }, []);
   const loadTemplates = useCallback(() => {
-    api<{ data: Template[] }>("/api/cms/admin/certificate-templates").then((r) => setTemplates(r.data)).catch(() => {});
+    api<{ data: Template[] }>("/api/cms/admin/certificate-templates")
+      .then((r) => {
+        setTemplates(r.data);
+        setTplId((cur) => cur || (r.data[0]?.id ?? ""));
+      })
+      .catch(() => {});
   }, []);
   const loadDash = useCallback(() => {
     api<{ data: Dash }>("/api/cms/admin/certificates/dashboard").then((r) => setDash(r.data)).catch(() => {});
@@ -210,6 +217,44 @@ export default function CertificatesPage() {
   const reload = () => {
     load();
     loadDash();
+  };
+
+  const generateMatching = async () => {
+    setBulk({ busy: "gen" });
+    try {
+      const body: Record<string, unknown> = {};
+      if (tplId) body.templateId = tplId;
+      if (q.trim()) body.q = q.trim();
+      if (status !== "all") body.status = status;
+      if (course) body.course = course;
+      const r = await api<{ data: { generated: number; matched: number; errorCount: number } }>("/api/cms/admin/certificates/generate-matching", json("POST", body));
+      setBulk({ msg: r.data.matched ? `Generated ${n(r.data.generated)} of ${n(r.data.matched)} matching certificate${r.data.matched === 1 ? "" : "s"}${r.data.errorCount ? ` (${n(r.data.errorCount)} failed)` : ""}.` : "Nothing to generate — all matching certificates already have a PDF." });
+      reload();
+    } catch (e) {
+      setBulk({ msg: errorText(e) });
+    }
+  };
+
+  const downloadZip = async () => {
+    const ids = (rows ?? []).filter((r) => r.hasPdf).map((r) => r.id);
+    if (!ids.length) {
+      setBulk({ msg: "No generated certificates are shown to download. Generate them first." });
+      return;
+    }
+    setBulk({ busy: "zip" });
+    try {
+      const res = await fetch(`${API_URL}/api/cms/admin/certificates/download-zip`, { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids }) });
+      if (!res.ok) throw new Error("Could not build the ZIP.");
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "certificates.zip";
+      a.click();
+      URL.revokeObjectURL(url);
+      setBulk({ msg: `Downloaded ${n(ids.length)} certificate${ids.length === 1 ? "" : "s"}.` });
+    } catch (e) {
+      setBulk({ msg: errorText(e) });
+    }
   };
 
   return (
@@ -289,6 +334,32 @@ export default function CertificatesPage() {
           </div>
         </div>
 
+        {/* Bulk: pick a template, generate everyone matching the filters above, or download the shown PDFs */}
+        <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-[#f7f7f9] p-3 sm:flex-row sm:items-center">
+          {templates.length > 0 && (
+            <label className="flex items-center gap-2 text-sm text-neutral-600">
+              <span className="shrink-0">Template</span>
+              <select value={tplId} onChange={(e) => setTplId(e.target.value)} aria-label="Template" className={cx(inputClass, "py-1.5 sm:w-52")}>
+                <option value="">Plain (no template)</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" disabled={!!bulk.busy} onClick={generateMatching}>
+              {bulk.busy === "gen" ? "Generating…" : `Generate all matching${list ? ` (${n(list.total)})` : ""}`}
+            </Button>
+            <Button variant="ghost" disabled={!!bulk.busy} onClick={downloadZip}>
+              {bulk.busy === "zip" ? "Zipping…" : "Download shown (ZIP)"}
+            </Button>
+          </div>
+          {bulk.msg && <span className="text-sm text-neutral-500 sm:ml-auto">{bulk.msg}</span>}
+        </div>
+
         {!rows ? (
           <Spinner />
         ) : rows.length === 0 ? (
@@ -311,7 +382,7 @@ export default function CertificatesPage() {
                 </thead>
                 <tbody>
                   {rows.map((c) => (
-                    <CertRow key={c.id} c={c} templates={templates} onChanged={reload} onError={setError} />
+                    <CertRow key={c.id} c={c} templateId={tplId} onChanged={reload} onError={setError} />
                   ))}
                 </tbody>
               </table>
@@ -817,7 +888,7 @@ function FormatEditor({ initial, onSave, onCancel }: { initial: FormatDraft | Fo
   );
 }
 
-function CertRow({ c, templates, onChanged, onError }: { c: Certificate; templates: Template[]; onChanged: () => void; onError: (m: string) => void }) {
+function CertRow({ c, templateId, onChanged, onError }: { c: Certificate; templateId: string; onChanged: () => void; onError: (m: string) => void }) {
   const [edit, setEdit] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -834,9 +905,10 @@ function CertRow({ c, templates, onChanged, onError }: { c: Certificate; templat
     }
   };
   const put = (body: Partial<Row> | { status?: "valid" | "revoked"; published?: boolean }) => run(() => api(`/api/cms/admin/certificates/${c.id}`, json("PUT", body)));
-  const generate = () => run(() => api(`/api/cms/admin/certificates/${c.id}/generate`, json("POST", { templateId: templates[0]?.id })));
+  const generate = () => run(() => api(`/api/cms/admin/certificates/${c.id}/generate`, json("POST", { templateId: templateId || undefined })));
   const emailIt = (attach: boolean) => run(() => api(`/api/cms/admin/certificates/${c.id}/email`, json("POST", { attach })));
   const openPdf = () => window.open(`${API_URL}/api/cms/admin/certificates/${c.id}/pdf`, "_blank");
+  const preview = () => window.open(`${API_URL}/api/cms/admin/certificates/${c.id}/preview${templateId ? `?templateId=${templateId}` : ""}`, "_blank");
 
   if (edit) {
     const set = (k: keyof Row) => (e: React.ChangeEvent<HTMLInputElement>) => setEdit((x) => (x ? { ...x, [k]: e.target.value } : x));
@@ -911,6 +983,9 @@ function CertRow({ c, templates, onChanged, onError }: { c: Certificate; templat
         </div>
       </td>
       <td className="whitespace-nowrap py-3 pl-3 text-right">
+        <Button size="sm" variant="ghost" disabled={busy} onClick={preview} title="See this certificate on the selected template without saving">
+          Preview
+        </Button>
         {!c.hasPdf ? (
           <Button size="sm" variant="ghost" disabled={busy} onClick={generate}>
             Generate
