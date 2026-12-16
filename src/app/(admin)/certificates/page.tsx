@@ -296,10 +296,7 @@ export default function CertificatesPage() {
 
       <CourseInsights insights={insights} />
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
-        <Upload onDone={reload} formats={formats} />
-        <AddOne onDone={reload} formats={formats} />
-      </div>
+      <EntryPanel onDone={reload} formats={formats} />
 
       <Templates templates={templates} onChange={loadTemplates} />
 
@@ -405,6 +402,41 @@ export default function CertificatesPage() {
 
 // ---------------------------------------------------------------------------
 
+/**
+ * Add participants one of two ways, switched with a segmented control:
+ * "Add one" (a single certificate) or "Bulk upload" (many at once — paste / CSV
+ * / Excel, or a typed table). Both create certificates through the same path,
+ * so a bulk-made certificate behaves exactly like one added on its own.
+ */
+function EntryPanel({ onDone, formats }: { onDone: () => void; formats: Format[] }) {
+  const [mode, setMode] = useState<"bulk" | "one">("bulk");
+  return (
+    <div className="mt-4">
+      <div className="mb-3 flex items-center gap-3">
+        <Segmented
+          label="Add participants"
+          value={mode}
+          onChange={(v) => setMode(v as "bulk" | "one")}
+          options={[
+            { value: "bulk", label: "Bulk upload" },
+            { value: "one", label: "Add one" },
+          ]}
+        />
+        <span className="hidden text-sm text-neutral-400 sm:inline">
+          {mode === "bulk" ? "Add many at once — paste, CSV/Excel, or type a table." : "Add a single certificate."}
+        </span>
+      </div>
+      {mode === "one" ? (
+        <div className="max-w-xl">
+          <AddOne onDone={onDone} formats={formats} />
+        </div>
+      ) : (
+        <Upload onDone={onDone} formats={formats} />
+      )}
+    </div>
+  );
+}
+
 // Lazily load the vendored SheetJS build (served from /public) only when an Excel file is chosen.
 function loadXLSX(): Promise<any> {
   const w = window as unknown as { XLSX?: any; __xlsxLoading?: Promise<any> };
@@ -499,7 +531,7 @@ function Upload({ onDone, formats }: { onDone: () => void; formats: Format[] }) 
   return (
     <section className={SURFACE}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">Upload student list</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Bulk upload — add many students</h2>
         <a href={template} download="certificates-template.csv" className="text-sm font-medium text-[#c74a00] hover:underline">
           Download template
         </a>
